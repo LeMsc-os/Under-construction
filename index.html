@@ -1339,6 +1339,7 @@ function sigCard(){
     '<div class="sigv" style="color:'+V.col+'">'+V.title+'</div><p class="msg" style="margin:4px 0 0">'+V.msg+'</p>';
   if(V.best){
     var p=V.best.p;
+    h+=entryBanner(V.best);
     h+='<div class="quad">'+cell("Entry",usd(p.entry,d),"zone "+usd(p.bottom,d)+" – "+usd(p.top,d))+cell("Stop",usd(p.stop,d),"risk "+usd(p.risk,d),"var(--dn)")+
       cell("Target 1",usd(p.tp1,d),p.tp1n+" · "+p.rr1.toFixed(1)+"R","var(--up)")+cell("Target 2",usd(p.tp2,d),p.tp2n+" · "+p.rr2.toFixed(1)+"R","var(--up)")+'</div>'+
       '<div class="sub" style="margin-top:8px">Grade '+p.grade+' · '+p.title+'</div>'+
@@ -1421,18 +1422,61 @@ function planChecks(Z,p){
   if(p.blocked)add(false,"An opposing "+p.blocked.n+" sits at "+usd(p.blocked.p,d)+" before target 1");
   return'<ul class="chk">'+it.join("")+'</ul>';
 }
+var ZSH={ENTER:"valid now",INZONE:"at entry · wait",LIMIT:"valid · ahead",WATCH:"far away",LATE:"passed · no chase",MISSED:"passed · used up",BREACH:"failing",INVALID:"stop hit",OFF:"off"};
+function entryInfo(x){
+  var p=x.p,L=x.L,s=p.side,pr=S.price,d=dec(S.sym),diff=pr-p.entry,ad=Math.abs(diff),sc=s>0?"var(--up)":"var(--dn)";
+  var where=ad<1e-9?"exactly at the entry":usd(ad,d)+" ("+(ad/p.az).toFixed(1)+" ATR) "+(diff>0?"above":"below")+" the entry";
+  var crossed=s*(p.entry-pr)>=0,o={ico:"…",tag:"",col:"var(--dim)",sub:""};
+  switch(L.st){
+    case"ENTER":o.ico="✓";o.tag="ENTRY VALID NOW";o.col=sc;o.sub="Structure break confirmed on the zone. Price is "+where+".";break;
+    case"INZONE":o.ico="◔";o.col="var(--warn)";
+      o.tag=crossed?"PRICE AT/THROUGH ENTRY · WAIT":"PRICE IN ZONE · WAIT";
+      o.sub=crossed?"A limit at "+usd(p.entry,d)+" would already be filled. If you are not in, do not enter on the touch: wait for the trigger.":"Price is "+where+". The entry is not valid on a touch, only after the trigger.";break;
+    case"LIMIT":o.ico="✓";o.tag="ENTRY AHEAD · LIMIT VALID";o.col=sc;o.sub="Price is "+where+". It has not reached the entry yet, so a limit order is still valid.";break;
+    case"WATCH":o.ico="…";o.tag="NOT YET · TOO FAR";o.sub="Price is "+where+". Nothing to place yet.";break;
+    case"LATE":o.ico="✗";o.tag="ENTRY PASSED · DON'T CHASE";o.col="var(--warn)";o.sub="The setup triggered and price already ran away from the entry ("+where+"). Wait for a pullback or skip.";break;
+    case"MISSED":o.ico="✗";o.tag="ENTRY PASSED · MOVE USED";o.col="var(--dn)";o.sub="Price already touched the zone and reached target 1. Skip this plan.";break;
+    case"BREACH":o.ico="✗";o.tag="INVALID · ZONE FAILING";o.col="var(--dn)";o.sub="Price is through the zone ("+where+") but not at the stop yet. Do not enter.";break;
+    case"INVALID":o.ico="✗";o.tag="INVALID · STOP HIT";o.col="var(--dn)";o.sub="The stop level was hit after the zone formed. The plan is off until the next candle close.";break;
+    default:o.tag="OFF";
+  }
+  if(x.p.grade==="C"&&(L.st==="ENTER"||L.st==="LIMIT"||L.st==="INZONE")){o.ico="✗";o.tag="LOW QUALITY (C) · SKIP";o.col="var(--dim)";o.sub="The zone is lined up, but only one of FVG / order block / volume is present. Not worth a trade.";}
+  return o;
+}
+function entryBanner(x){
+  var e=entryInfo(x);
+  return'<div style="margin-top:10px;padding:9px 11px;border-radius:10px;border:1px solid '+e.col+';background:color-mix(in srgb,'+e.col+' 12%,transparent)"><div style="font-weight:800;font-size:13px;letter-spacing:.03em;color:'+e.col+'">'+e.ico+' '+e.tag+'</div><div style="font-size:12px;margin-top:3px;line-height:1.4">'+e.sub+'</div></div>';
+}
+function ladder(x){
+  var p=x.p,d=dec(S.sym),pr=S.price,rows=[],now=pr;
+  function pc(v){var q=(v-now)/now*100;return(q>=0?"+":"−")+Math.abs(q).toFixed(2)+"%";}
+  rows.push({k:"TARGET 2",v:p.tp2,c:"var(--up)",sub:p.tp2n+" · "+p.rr2.toFixed(1)+"R"});
+  rows.push({k:"TARGET 1",v:p.tp1,c:"var(--up)",sub:p.tp1n+" · "+p.rr1.toFixed(1)+"R"});
+  rows.push({k:"ZONE TOP",v:p.top,c:"var(--mut)",thin:1});
+  rows.push({k:"ENTRY",v:p.entry,c:"var(--fg)",sub:"limit price",bold:1});
+  rows.push({k:"ZONE BOTTOM",v:p.bottom,c:"var(--mut)",thin:1});
+  rows.push({k:"STOP",v:p.stop,c:"var(--dn)",sub:"risk "+usd(p.risk,d)+" · "+(p.risk/p.entry*100).toFixed(2)+"%"});
+  rows.push({k:"NOW",v:now,now:1});
+  rows.sort(function(a,b){return b.v-a.v;});
+  var h='<div style="margin-top:10px;border:1px solid var(--bd,rgba(128,128,128,.25));border-radius:10px;overflow:hidden">';
+  rows.forEach(function(r){
+    if(r.now){h+='<div style="display:flex;align-items:center;gap:8px;padding:6px 10px;background:color-mix(in srgb,var(--acc) 18%,transparent);border-left:3px solid var(--acc);font-weight:800"><span style="width:92px;font-size:11px;color:var(--acc);white-space:nowrap">▶ PRICE NOW</span><span class="num" style="color:var(--acc)">'+usd(r.v,d)+'</span><span style="margin-left:auto;font-size:11px;font-weight:500;color:var(--acc)">live</span></div>';return;}
+    h+='<div style="display:flex;align-items:center;gap:8px;padding:'+(r.thin?"2px":"6px")+' 10px;border-left:3px solid '+r.c+';'+(r.bold?"background:color-mix(in srgb,var(--fg) 7%,transparent);":"")+'opacity:'+(r.thin?".7":"1")+'"><span style="width:92px;font-size:'+(r.thin?10:11)+'px;font-weight:700;color:'+r.c+';white-space:nowrap">'+r.k+'</span><span class="num" style="width:84px;'+(r.bold?"font-weight:800":"")+';font-size:'+(r.thin?11:13)+'px">'+usd(r.v,d)+'</span><span style="margin-left:auto;text-align:right;font-size:10.5px;color:var(--mut);line-height:1.25"><b style="font-weight:700">'+pc(r.v)+'</b>'+(r.sub?'<br>'+r.sub:'')+'</span></div>';
+  });
+  return h+'</div>';
+}
 function planCard(Z,x,label){
   var p=x.p,L=x.L,d=dec(S.sym),col=zStCol(x),C=Z.R.cfg,sel=S.selPlan===p.id,live=L.st==="ENTER"||L.st==="LIMIT"||L.st==="INZONE";
-  var h='<div class="card hero" style="--c:'+col+'"><div class="row"><span>'+chip(p.sideTxt,p.sideTxt)+' <span class="gr" style="--c:'+GCOL[p.grade]+'">Grade '+p.grade+'</span></span><span class="lbl">'+label+'</span></div>'+
+  var e=entryInfo(x),bcol=e.col;
+  var h='<div class="card hero" style="--c:'+bcol+'"><div class="row"><span>'+chip(p.sideTxt,p.sideTxt)+' <span class="gr" style="--c:'+GCOL[p.grade]+'">Grade '+p.grade+'</span></span><span class="lbl">'+label+'</span></div>'+
     '<div class="sub" style="margin-top:6px"><b>'+p.title+'</b></div>'+
-    '<div class="sigv" style="color:'+col+';font-size:18px">'+(p.grade==="C"&&(L.st==="ENTER"||L.st==="LIMIT"||L.st==="INZONE")?"LOW QUALITY · SKIP":ZST[L.st]||L.st)+'</div>'+
-    '<p class="msg" style="margin:4px 0 0">'+(p.grade==="C"?"Grade C: not worth trading. Shown for context only. ":"")+planMsg(Z,x)+'</p>'+
-    '<div class="quad">'+cell("Entry (limit)",usd(p.entry,d),"zone "+usd(p.bottom,d)+" – "+usd(p.top,d))+cell("Stop",usd(p.stop,d),"risk "+usd(p.risk,d)+" ("+(p.risk/p.entry*100).toFixed(2)+"%)","var(--dn)")+
-    cell("Target 1",usd(p.tp1,d),p.tp1n+" · "+p.rr1.toFixed(1)+"R","var(--up)")+cell("Target 2",usd(p.tp2,d),p.tp2n+" · "+p.rr2.toFixed(1)+"R","var(--up)")+'</div>'+
-    planChecks(Z,p);
-  if(p.grade!=="C")h+='<ul class="chk" style="margin-top:8px"><li>▸ <b>Limit style:</b> a '+p.sideTxt.toLowerCase()+' limit at '+usd(p.entry,d)+', stop '+usd(p.stop,d)+'. Fewer fills, better price.</li>'+
+    entryBanner(x)+
+    '<div class="sub" style="margin-top:10px"><b>What to do:</b> '+(p.grade==="C"?"Nothing. Grade C is shown for context only.":(L.st==="ENTER"||L.st==="INZONE"||L.st==="LIMIT")?planMsg(Z,x):L.st==="WATCH"?"Do nothing yet. Zone: "+usd(p.bottom,d)+" – "+usd(p.top,d)+".":"Do nothing on this plan.")+'</div>'+
+    ladder(x)+
+    '<details style="margin-top:10px"><summary style="cursor:pointer;font-size:12px;font-weight:700;color:var(--mut)">Why grade '+p.grade+' (checklist)</summary>'+planChecks(Z,p)+'</details>';
+  if(p.grade!=="C")h+='<details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;font-weight:700;color:var(--mut)">How to trade it</summary><ul class="chk" style="margin-top:6px"><li>▸ <b>Limit style:</b> a '+p.sideTxt.toLowerCase()+' limit at '+usd(p.entry,d)+', stop '+usd(p.stop,d)+'. Fewer fills, better price.</li>'+
     '<li>▸ <b>Confirmation style:</b> wait for a '+C.trig+' candle to close '+(p.side>0?"above ":"below ")+(L.lvl!=null?usd(L.lvl,d)+" ":"the last swing ")+'after price touches the zone, then enter at market. Safer, a bit later.</li>'+
-    '<li>▸ Take half at target 1, move the stop to entry, trail the rest. Expected hold: '+C.hold+'.</li></ul>';
+    '<li>▸ Take half at target 1, move the stop to entry, trail the rest. Expected hold: '+C.hold+'.</li></ul></details>';
   h+='<div class="row" style="margin-top:10px;gap:8px">'+(sel?"":'<button class="btn" style="flex:1" data-plan="'+p.id+'">Show on chart</button>')+(live&&p.grade!=="C"?actBtn(x,col):"")+'</div></div>';
   return h;
 }
@@ -1448,17 +1492,23 @@ function setups(){
   if(!has){selId=V.best?V.best.p.id:(Z.items[0]?Z.items[0].p.id:null);S.selPlan=selId;}
   html+='<div class="card"><div class="row" style="margin-bottom:6px"><h2>Zone map '+C.zones[0]+'</h2><span class="lbl">now '+usd(S.price,d)+'</span></div>'+zMapSVG(Z,selId)+
     '<p class="foot" style="margin:6px 0 0"><span style="color:var(--up)">■</span> demand (long) · <span style="color:var(--dn)">■</span> supply (short) · solid = order block, dashed = FVG · bars on the right = volume profile · white outline = selected plan</p></div>';
+  function sideBest(sd){
+    if(V.best&&V.best.p.side===sd)return V.best;
+    var b=null,bv=-1e9;
+    Z.items.forEach(function(x){if(x.p.side!==sd)return;
+      var dead=x.L.st==="MISSED"||x.L.st==="INVALID"||x.L.st==="BREACH"||x.L.st==="OFF";
+      var v=(dead?-1000:0)+(x.p.grade==="C"?-100:0)+x.p.score;if(v>bv){bv=v;b=x;}});
+    return b;
+  }
+  var shownIds={};
   [1,-1].forEach(function(sd){
-    var best=null;
-    Z.items.forEach(function(x){if(x.p.side!==sd)return;if(!best||(best.p.grade==="C"&&x.p.grade!=="C"))best=x;});
-    if(best&&V.best&&V.best.p.side===sd)best=V.best;
-    if(best)html+=planCard(Z,best,sd>0?"Best long zone":"Best short zone");
+    var best=sideBest(sd);
+    if(best){shownIds[best.p.id]=1;html+=planCard(Z,best,sd>0?"Best long zone":"Best short zone");}
     else html+='<div class="card"><div class="row"><span>'+chip(sd>0?"LONG":"SHORT",sd>0?"LONG":"SHORT")+'</span><span class="lbl">No zone</span></div><p class="msg" style="margin:6px 0 0">No fresh '+(sd>0?"demand":"supply")+' zone near price on '+tfs+'. Nothing to do on this side.</p></div>';
   });
-  var shownIds={};[1,-1].forEach(function(sd){var b=null;Z.items.forEach(function(x){if(x.p.side!==sd)return;if(!b||(b.p.grade==="C"&&x.p.grade!=="C"))b=x;});if(b&&V.best&&V.best.p.side===sd)b=V.best;if(b)shownIds[b.p.id]=1;});
   var rest=Z.items.filter(function(x){return!shownIds[x.p.id];});
   if(rest.length)html+='<div class="card"><div class="lbl" style="margin-bottom:2px">Other zones in this style</div>'+rest.map(function(x){
-    return'<button class="mrow'+(x.p.id===selId?" on":"")+'" data-plan="'+x.p.id+'"><span>'+chip(x.p.sideTxt,x.p.sideTxt)+' <span class="gr" style="--c:'+GCOL[x.p.grade]+'">'+x.p.grade+'</span> <span style="font-size:12px">'+x.p.title+'</span></span><span class="num" style="font-size:11.5px">'+usd(x.p.entry,d)+'</span></button>';}).join("")+'</div>';
+    return'<button class="mrow'+(x.p.id===selId?" on":"")+'" data-plan="'+x.p.id+'"><span>'+chip(x.p.sideTxt,x.p.sideTxt)+' <span class="gr" style="--c:'+GCOL[x.p.grade]+'">'+x.p.grade+'</span> <span style="font-size:12px">'+x.p.title+'</span><br><span style="font-size:10.5px;color:'+zStCol(x)+'">'+(ZSH[x.L.st]||x.L.st)+'</span></span><span class="num" style="font-size:11.5px">'+usd(x.p.entry,d)+'</span></button>';}).join("")+'</div>';
   html+=modesCard();
   return html+'<p class="foot">Zones: fair value gaps (3-candle gaps), order blocks (last opposite candle before a structure break) and the volume profile. A = all three stacked in one area with the trend, B = two of three, C = skip. Zones and levels are computed only from closed candles, so they do not move with every tick. Rule-based, not backtested for profit.</p>';
 }
@@ -1927,7 +1977,7 @@ function revCard(ag){
 function footer(){
   var src=S.source==="live"?(S.feed==="alt"?"Live candles from Bitstamp "+S.sym+"/USDT, refreshed every 30 seconds. BloFin could not be reached from this connection"+(S.altWhy?" ("+S.altWhy+")":"")+", so prices can differ slightly from BloFin and the weekly candle is built from daily candles. The order book, tick-by-tick price, long EMA history need BloFin and are unavailable until it connects. The widget re-checks BloFin every 5 minutes.":"Live BloFin candles, refreshed every minute."):S.source==="snapshot"?"BloFin BTC-USDT candle snapshot from "+stamp(S.asOf)+(S.err?". Live connection unavailable ("+S.err+").":". Open the web version for live data."):"";
   if(S.source==="live"&&S.stale.length)src+=" Skipped due to stale BloFin data: "+S.stale.join(", ")+".";
-  return'<p class="foot" style="margin:14px 0 0">'+src+' Indicators: EMA 5/9 (1m, 5m, 1D, 1W), EMA 9/21/50/200, RSI 14, MACD 12-26-9, VOL, KDJ 9-3-3, ROC 12, Williams %R 14, CCI 20, MFI 14, OBV, StochRSI 14, Bollinger 20-2, ATR 14. Automated technical analysis; not financial advice.</p><p class="foot" style="margin:6px 0 0">Version 2026-12-17a · FVG / OB / Volume Profile setups · trade signal + exit manager · waves removed · TRM card · auto-reconnect · Bitstamp backup feed</p>';
+  return'<p class="foot" style="margin:14px 0 0">'+src+' Indicators: EMA 5/9 (1m, 5m, 1D, 1W), EMA 9/21/50/200, RSI 14, MACD 12-26-9, VOL, KDJ 9-3-3, ROC 12, Williams %R 14, CCI 20, MFI 14, OBV, StochRSI 14, Bollinger 20-2, ATR 14. Automated technical analysis; not financial advice.</p><p class="foot" style="margin:6px 0 0">Version 2026-12-18a · FVG / OB / Volume Profile setups · entry status · trade signal + exit manager · waves removed · TRM card · auto-reconnect · Bitstamp backup feed</p>';
 }
 
 function render(){
