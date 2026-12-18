@@ -414,51 +414,14 @@ var S={itf:null,stale:[],sym:"BTC",mode:"SWING",tab:"resumen",source:"loading",w
 var LS={get:function(k,d){try{var v=localStorage.getItem(k);return v==null?d:v;}catch(e){return d;}},set:function(k,v){try{localStorage.setItem(k,v);}catch(e){}}};
 S.mode=LS.get("mtf.mode","SWING");if(!MODES[S.mode])S.mode="SWING";
 
-/* ===== Setup status: compares each setup with the reference saved when it first appeared ===== */
-var REFS={};try{REFS=JSON.parse(LS.get("mtf.refs","{}"))||{};}catch(e){REFS={};}
-function saveRefs(){try{LS.set("mtf.refs",JSON.stringify(REFS));}catch(e){}}
-function refKey(mode,side){return S.sym+"."+mode+"."+side;}
-function mkRef(st,fav){return{t:S.asOf||Date.now(),fav:fav,entry:st.entry,sl:st.sl,tp1:st.tp1,tp2:st.tp2,atr:st.atr,hitSL:false,hitTP1:false,hitTP2:false};}
-function crossed(side,price,lvl,kind){var up=side==="LONG";return kind==="sl"?(up?price<=lvl:price>=lvl):(up?price>=lvl:price<=lvl);}
-function touchRefs(){
-  if(!(S.price>0))return;var ch=false,pr=S.price;
-  Object.keys(REFS).forEach(function(k){
-    if(k.indexOf(S.sym+".")!==0)return;var r=REFS[k],side=k.split(".")[2];
-    if(!r.hitSL&&crossed(side,pr,r.sl,"sl")){r.hitSL=true;ch=true;}
-    if(!r.hitTP1&&crossed(side,pr,r.tp1,"tp")){r.hitTP1=true;ch=true;}
-    if(!r.hitTP2&&crossed(side,pr,r.tp2,"tp")){r.hitTP2=true;ch=true;}
-  });
-  if(ch)saveRefs();
-}
 function agoText(ms){var m=Math.round(ms/60000);return m<1?"just now":m<60?m+" min ago":m<1440?Math.round(m/60)+" h ago":Math.round(m/1440)+" d ago";}
-function statusFor(mode,side,st,fav){
-  var k=refKey(mode,side),r=REFS[k],d=dec(S.sym),out;
-  if(!r){REFS[k]=mkRef(st,fav);saveRefs();return{kind:"new",title:"NEW SETUP",msg:"Saved as your reference. This banner will tell you if it stays valid.",key:k};}
-  var base=" · saved "+agoText((S.asOf||Date.now())-r.t),atr=r.atr||st.atr;
-  if(r.hitSL&&!r.hitTP1)out={kind:"bad",title:"INVALIDATED",msg:"Price reached the stop ("+usd(r.sl,d)+")."+base};
-  else if(r.hitTP1&&r.hitSL)out={kind:"hit",title:"FINISHED",msg:"Target 1 and the stop were both touched. Treat this setup as done."+base};
-  else if(r.hitTP2)out={kind:"hit",title:"TARGET 2 REACHED",msg:"Price reached "+usd(r.tp2,d)+"."+base};
-  else if(r.hitTP1)out={kind:"hit",title:"TARGET 1 REACHED",msg:"Price reached "+usd(r.tp1,d)+". Consider taking profit or moving the stop."+base};
-  else if(r.fav!==fav)out={kind:"chg",title:"BIAS CHANGED",msg:"The page favored "+dname(r.fav)+" when this was saved; now it favors "+dname(fav)+"."+base};
-  else if(Math.max(Math.abs(st.sl-r.sl),Math.abs(st.tp1-r.tp1))>0.3*atr)out={kind:"chg",title:"LEVELS MOVED",msg:"Stop "+usd(r.sl,d)+" → "+usd(st.sl,d)+" · target 1 "+usd(r.tp1,d)+" → "+usd(st.tp1,d)+base};
-  else{
-    var risk=Math.abs(r.entry-r.sl)||1,rU=(side==="LONG"?S.price-r.entry:r.entry-S.price)/risk;
-    out={kind:"valid",title:"STILL VALID",msg:"Price is "+(rU>=0?"+":"")+rU.toFixed(1)+"R from the saved entry"+(rU>0.5?" (entry may be late)":rU<-0.5?" (moving toward the stop)":"")+base};
-  }
-  out.key=k;return out;
-}
-function banner(x){
-  var c=x.kind==="valid"||x.kind==="hit"?"var(--up)":x.kind==="bad"?"var(--dn)":x.kind==="new"?"var(--acc)":"var(--warn)";
-  return'<div class="ban" style="--c:'+c+'"><div style="min-width:0"><b>● '+x.title+'</b><div class="bsub">'+x.msg+'</div></div>'+(x.kind==="new"?"":'<button class="rbtn" data-rebase="'+x.key+'">Reset</button>')+'</div>';
-}
-
 function parseSnap(){
   var d={},f={};
   SNAPTF.forEach(function(tf){
     var rows=SNAP_RAW[tf].split(";").map(function(r){return r.split(",").map(Number);}),vr=SNAP_VOL[tf].split(",").map(Number),h=[],l=[],c=[],v=[];
     for(var i=rows.length-1;i>=0;i--){h.push(rows[i][0]);l.push(rows[i][1]);c.push(rows[i][2]);v.push(vr[i]/1000);}
-    d[tf]={h:h,l:l,c:c,v:v};
-    var fm=SNAP_FORMING[tf];f[tf]={h:fm[0],l:fm[1],c:fm[2],v:SNAP_FVOL[tf]/1000};
+    d[tf]={o:c.map(function(x,i){return i?c[i-1]:x;}),h:h,l:l,c:c,v:v};
+    var fm=SNAP_FORMING[tf];f[tf]={o:c[c.length-1],h:fm[0],l:fm[1],c:fm[2],v:SNAP_FVOL[tf]/1000};
   });
   S.tF={};TFS.forEach(function(tf){S.tF[tf]=Math.floor(SNAP_TIME/BARMS[tf])*BARMS[tf];});
   return{d:d,f:f};
@@ -530,10 +493,10 @@ function loadLiveWith(sym,fetchTf){
       if(Date.now()-(+j.data[0][0])>2*BARMS[tf])return{tf:tf,stale:true};
       var rows=j.data.slice().reverse(),fm=null;
       var last=rows[rows.length-1],tOpen=+last[0];
-      if(last[8]==="0"){fm={h:+last[2],l:+last[3],c:+last[4],v:+last[6]};rows.pop();}
-      var h=[],l=[],c=[],v=[];rows.forEach(function(r){h.push(+r[2]);l.push(+r[3]);c.push(+r[4]);v.push(+r[6]);});
-      if(!fm){fm={h:h[h.length-1],l:l[l.length-1],c:c[c.length-1],v:v[v.length-1]};h.pop();l.pop();c.pop();v.pop();}
-      return{tf:tf,ser:{h:h,l:l,c:c,v:v},fm:fm,t:tOpen};
+      if(last[8]==="0"){fm={o:+last[1],h:+last[2],l:+last[3],c:+last[4],v:+last[6]};rows.pop();}
+      var o=[],h=[],l=[],c=[],v=[];rows.forEach(function(r){o.push(+r[1]);h.push(+r[2]);l.push(+r[3]);c.push(+r[4]);v.push(+r[6]);});
+      if(!fm){fm={o:o[o.length-1],h:h[h.length-1],l:l[l.length-1],c:c[c.length-1],v:v[v.length-1]};o.pop();h.pop();l.pop();c.pop();v.pop();}
+      return{tf:tf,ser:{o:o,h:h,l:l,c:c,v:v},fm:fm,t:tOpen};
     }).catch(function(e){return{tf:tf,stale:true,err:tf+": "+((e&&e.message)||"failed")};});
   })).then(function(all){
     var d={},f={},stale=[],tt={},errs=[];all.forEach(function(x){if(x.stale){stale.push(x.tf);if(x.err)errs.push(x.err);return;}d[x.tf]=x.ser;f[x.tf]=x.fm;tt[x.tf]=x.t;});
@@ -683,7 +646,8 @@ function head(ag){
   var d=dec(S.sym);
   var syms=["BTC","ETH","SOL"].map(function(s){return'<button class="seg'+(S.sym===s?" on":"")+'" data-sym="'+s+'">'+s+'</button>';}).join("");
   var modes=Object.keys(MODES).map(function(k){return'<button class="seg'+(S.mode===k?" on":"")+'" data-mode="'+k+'">'+MODES[k].label+'</button>';}).join("");
-  var right=ag?'<div class="scorebox"><div class="lbl">Confluence '+MODES[S.mode].label+'</div><div class="big num" style="color:'+(ag.dir==="LONG"?"var(--up)":ag.dir==="SHORT"?"var(--dn)":"var(--warn)")+'">'+pct(ag.conf)+'</div><div style="margin-top:3px">'+chip(ag.dir,dname(ag.dir))+'</div></div>':'';
+  var right='';
+  if(ag){var V=zVerdict(S.mode);right='<div class="scorebox"><div class="lbl">Zone setup '+MODES[S.mode].label+'</div><div class="big num" style="color:'+V.col+';font-size:'+(V.big.length>4?'20':'26')+'px">'+V.big+'</div><div style="margin-top:3px;font-size:10.5px;font-weight:700;letter-spacing:.04em;color:'+V.col+'">'+V.short+'</div></div>';}
   return'<div class="hdr"><div class="hsym"><span class="seggrp">'+syms+'</span>'+badge()+'</div>'+
     '<div class="hrow"><div><div class="price">'+usd(S.price,d)+'</div><div class="pair">'+S.sym+'/USDT · BloFin</div></div>'+right+'</div>'+
     '<div class="modes"><div class="seggrp">'+modes+'</div></div></div>';
@@ -1196,17 +1160,117 @@ function trmCard(){
   h+='<div class="msg" style="margin-top:4px;font-size:11.5px">Source: '+T.src+'.'+(S.trmLive?'':' This view could not reach the live feed, so it shows the last value saved in the widget. Open the standalone page for live updates.')+'</div>';
   return h+'</div>';
 }
-/* ===== Trade signal: one clear verdict for entry, plus a position manager for exits ===== */
-var POS={};try{POS=JSON.parse(LS.get("mtf.pos","{}"))||{};}catch(e){POS={};}
+/* ===== Live status: the plan levels are fixed at candle close; only this status follows the price ===== */
+var PLT={};
+var ZXTF={SCALP:"5m",DAY:"15m",SWING:"4H",CYCLE:"1D"};
+function trigState(res,p){
+  var C=res.cfg,X=res.R[C.trig]&&res.R[C.trig].X,d=S.data[C.trig];if(!X||!d)return null;
+  var n=d.c.length,buf=0.1*p.az,s=p.side,j,last=-1,st,ev=null;
+  function hit(k){return d.l[k]<=p.top+buf&&d.h[k]>=p.bottom-buf;}
+  for(j=n-1;j>=Math.max(0,n-80);j--){if(hit(j)){last=j;break;}}
+  if(last<0)return{touched:false};
+  st=last;while(st-1>=0&&hit(st-1))st--;
+  for(j=X.ev.length-1;j>=0;j--){
+    var e=X.ev[j];if(e.i<st)break;
+    if(e.kind==="SWEEP"||e.dir!==s)continue;
+    if(e.i>=n-C.trigWin){ev=e;break;}
+  }
+  var stopped=false,ran=false;
+  for(j=st;j<n;j++){if(s>0?d.l[j]<=p.stop:d.h[j]>=p.stop){stopped=true;break;}}
+  for(j=st;j<n;j++){if(s>0?d.h[j]>=p.tp1:d.l[j]<=p.tp1){ran=true;break;}}
+  return{touched:true,st:st,last:last,ev:ev,evT:ev?barOpenT(C.trig,ev.i,n)+BARMS[C.trig]:0,stopped:stopped,ran:ran};
+}
+function planLive(res,p){
+  var C=res.cfg,pr=S.price,s=p.side,az=p.az,buf=0.1*az,L=PLT[p.id]||(PLT[p.id]={});
+  var o={st:"WATCH",dist:0,tr:null,lvl:null};
+  if(!(pr>0)){o.st="OFF";return o;}
+  var X=res.R[C.trig]&&res.R[C.trig].X;if(X){var q=s>0?X.aH:X.aL;if(q)o.lvl=q.p;}
+  var distZ=s>0?Math.max(0,pr-p.top):Math.max(0,p.bottom-pr);o.dist=distZ/az;
+  var rUp=s*(pr-p.entry)/p.risk,tr=trigState(res,p);o.tr=tr;o.rUp=rUp;
+  var inZone=pr<=p.top+buf&&pr>=p.bottom-buf,now=Date.now();
+  if(s*(pr-p.stop)<=0||(tr&&tr.stopped)){o.st="INVALID";return o;}
+  if(tr&&tr.ran){o.st="MISSED";return o;}
+  if(tr&&tr.touched&&s*(pr-p.tp1)>=0){o.st="MISSED";return o;}
+  if(s>0?pr<p.bottom-buf:pr>p.top+buf){o.st="BREACH";return o;}
+  if(tr&&tr.ev){
+    var lim=(L.enter&&now-L.enter<2*BARMS[C.trig])?0.8:0.5;
+    if(rUp<=lim){if(!L.enter||now-L.enter>=2*BARMS[C.trig]){if(rUp<=0.5)L.enter=now;}
+      if(L.enter&&now-L.enter<2*BARMS[C.trig]||rUp<=0.5){o.st="ENTER";return o;}}
+    o.st="LATE";return o;
+  }
+  if(inZone){o.st="INZONE";return o;}
+  var th=L.lim?3.6:3;
+  if(o.dist<=th){L.lim=true;o.st="LIMIT";return o;}
+  L.lim=false;o.st="WATCH";return o;
+}
+var ZRANK={ENTER:4,INZONE:3,LIMIT:2,WATCH:1};
+function pickPlan(items){
+  var b=null,bs=-1e9;
+  items.forEach(function(x){
+    if(x.p.grade==="C")return;var r=ZRANK[x.L.st];if(!r)return;
+    var v=r*100+x.p.score;if(v>bs){bs=v;b=x;}
+  });
+  return b;
+}
+function zLive(mode){
+  var R;try{R=zBuild(mode);}catch(e){R={ok:false,mode:mode,need:[],err:String(e&&e.message||e)};}
+  var o={mode:mode,R:R,items:[],best:null};
+  if(!R.ok)return o;
+  R.plans.forEach(function(p){var L;try{L=planLive(R,p);}catch(e){L={st:"OFF",dist:0};}o.items.push({p:p,L:L});});
+  o.best=pickPlan(o.items);return o;
+}
+var ZST={ENTER:"ENTER NOW",INZONE:"IN ZONE · WAIT FOR TRIGGER",LIMIT:"PLACE LIMIT",WATCH:"WATCH",LATE:"CONFIRMED · TOO LATE TO CHASE",BREACH:"ZONE FAILING",INVALID:"STOP HIT · PLAN OFF",MISSED:"TARGET 1 ALREADY REACHED",OFF:"OFF"};
+function zStCol(x){var st=x.L.st,sc=x.p.side>0?"var(--up)":"var(--dn)";
+  return st==="ENTER"||st==="LIMIT"?sc:st==="INZONE"||st==="LATE"?"var(--warn)":st==="BREACH"||st==="INVALID"?"var(--dn)":"var(--dim)";}
+function zArrow(s){return s>0?"↑":"↓";}
+function planMsg(Z,x){
+  var p=x.p,L=x.L,C=Z.R.cfg,d=dec(S.sym),side=p.sideTxt.toLowerCase(),tf=C.trig,zr=usd(p.bottom,d)+" – "+usd(p.top,d),s=p.side;
+  switch(L.st){
+    case"ENTER":return"A closed "+tf+" "+(L.tr.ev.kind)+" "+zArrow(s)+" confirmed this zone "+agoText(Date.now()-L.tr.evT)+". Enter "+side+" at market (about "+usd(S.price,d)+") and place the stop at "+usd(p.stop,d)+" right away. Target 1 "+usd(p.tp1,d)+" ("+p.tp1n+"), target 2 "+usd(p.tp2,d)+".";
+    case"INZONE":return"Price is inside the zone ("+zr+"). Do not enter on the touch. Enter only after a "+tf+" candle closes "+(s>0?"above ":"below ")+(L.lvl!=null?usd(L.lvl,d):"the last "+tf+" swing")+" (a "+(s>0?"bullish":"bearish")+" structure break). If price closes beyond "+usd(p.stop,d)+" the plan is off.";
+    case"LIMIT":return"Price is "+L.dist.toFixed(1)+" ATR from the zone. Place a "+side+" limit at "+usd(p.entry,d)+" with the stop at "+usd(p.stop,d)+". "+(s*(S.price-p.tp1)<0?"Cancel it if price reaches "+usd(p.tp1,d)+" first.":"Cancel it if the plan disappears after the next candle close.");
+    case"WATCH":return"Price is "+L.dist.toFixed(1)+" ATR away. Nothing to do yet: the zone is "+zr+".";
+    case"LATE":return"The "+tf+" confirmation already happened and price ran more than half a risk unit from the entry. Do not chase. Only a pullback to "+usd(p.entry,d)+" would still be valid.";
+    case"BREACH":return"Price pushed through the zone ("+zr+") but not the stop. The zone is failing, do not enter here.";
+    case"INVALID":return"The stop level "+usd(p.stop,d)+" was hit after this zone formed. The plan is off until the next candle close rebuilds the list.";
+    case"MISSED":return"Price already touched this zone and then reached target 1 ("+usd(p.tp1,d)+"). The move is used up, skip it.";
+  }
+  return"";
+}
+function zVerdict(mode){
+  var Z=zLive(mode),R=Z.R,o={mode:mode,Z:Z,col:"var(--dim)",kind:"none"},d=dec(S.sym);
+  if(S.source!=="live"){o.kind="paused";o.title="PAUSED";o.big="—";o.short="PAUSED";o.msg="The data is not live ("+(S.source==="snapshot"?"saved snapshot":S.source)+"). Zone setups need live 1m/5m candles and a current price, so none is given.";return o;}
+  if(!R.ok){o.kind="need";o.title="LOADING CANDLES";o.big="…";o.short="LOADING";o.msg=R.err?"Zone engine error: "+R.err:"Waiting for the "+R.need.join(", ")+" candles.";return o;}
+  var b=Z.best;
+  if(!b){
+    var nA=Z.items.filter(function(x){return x.p.grade!=="C";}).length;
+    o.title="NO CLEAN SETUP";o.big="—";o.short="NO SETUP";
+    o.msg=nA?"There are zones, but none is live right now (price is not near an A or B zone).":Z.items.length?"Only low-quality (C) zones exist. They are shown in the Setups tab but not worth trading.":"No fresh zone near price. Stay out until a candle closes and builds a new one.";
+    return o;
+  }
+  var p=b.p,L=b.L,sc=p.side>0?"var(--up)":"var(--dn)";o.best=b;o.kind=L.st;
+  o.big=p.grade+" "+p.sideTxt;o.col=zStCol(b);
+  if(L.st==="ENTER"){o.title="ENTER "+p.sideTxt+" NOW";o.short="ENTER NOW";}
+  else if(L.st==="INZONE"){o.title="IN "+p.sideTxt+" ZONE · WAIT FOR TRIGGER";o.short="IN ZONE";}
+  else if(L.st==="LIMIT"){o.title="PLACE "+p.sideTxt+" LIMIT";o.short="LIMIT";}
+  else{o.title="WAIT · NEXT "+p.sideTxt+" ZONE";o.short="WAIT";o.col="var(--warn)";}
+  o.msg=planMsg(Z,b);
+  return o;
+}
+/* ----- position manager: exits follow the plan (stop, targets, structure), not a score flip ----- */
+var POS={};try{POS=JSON.parse(LS.get("mtf.pos2","{}"))||{};}catch(e){POS={};}
 var TLOG=[];try{TLOG=JSON.parse(LS.get("mtf.log","[]"))||[];}catch(e){TLOG=[];}
-function savePos(){try{LS.set("mtf.pos",JSON.stringify(POS));LS.set("mtf.log",JSON.stringify(TLOG.slice(-30)));}catch(e){}}
+function savePos(){try{LS.set("mtf.pos2",JSON.stringify(POS));LS.set("mtf.log",JSON.stringify(TLOG.slice(-30)));}catch(e){}}
 function sideSign(side){return side==="LONG"?1:-1;}
 function rOf(p,price){var s=sideSign(p.side),risk=Math.abs(p.entry-p.sl)||1;return s*(price-p.entry)/risk;}
-function trailStop(p){/* after target 1: stop moves to breakeven, then trails 1.5 ATR behind the best price */
-  var s=sideSign(p.side);if(!p.tp1Hit)return p.sl;
-  var t=p.peak-s*1.5*p.atr;return s>0?Math.max(p.entry,t):Math.min(p.entry,t);}
+function trailStop(p){var s=sideSign(p.side);if(!p.tp1Hit)return p.sl;var t=p.peak-s*1.5*p.atr;return s>0?Math.max(p.entry,t):Math.min(p.entry,t);}
+function posFeed(p){
+  var order=["5m","15m","1H","4H"],i;
+  for(i=0;i<order.length;i++){var tf=order[i],d=S.data[tf];if(!d||!S.tF[tf])continue;if(S.tF[tf]-d.c.length*BARMS[tf]<=p.lastT)return tf;}
+  return null;
+}
 function posAdvance(p){
-  var s=sideSign(p.side),tf=S.data["5m"]?"5m":(S.data["15m"]?"15m":null),pr=S.price;
+  var s=sideSign(p.side),tf=posFeed(p),pr=S.price;
   function step(hi,lo){
     var fav=s>0?hi:lo,adv=s>0?lo:hi,stop=trailStop(p);
     if(!p.stopHit&&s*(adv-stop)<=0){p.stopHit=true;p.stopAt=stop;}
@@ -1216,85 +1280,45 @@ function posAdvance(p){
       if(!p.tp2Hit&&s*(fav-p.tp2)>=0)p.tp2Hit=true;
     }
   }
-  if(tf&&S.tF[tf]){
+  if(tf){
     var d=S.data[tf],n=d.c.length,B=BARMS[tf];
-    for(var k=0;k<n;k++){var open=S.tF[tf]-(n-k)*B;if(open>=p.lastT&&open>p.t){step(d.h[k],d.l[k]);}}
+    for(var k=0;k<n;k++){var open=S.tF[tf]-(n-k)*B;if(open>=p.lastT&&open>p.t)step(d.h[k],d.l[k]);}
     p.lastT=S.tF[tf];
   }
   if(pr>0)step(pr,pr);
 }
-function sigCalc(){
-  var M=MODES[S.mode],pair=pairFor(S.mode),ag=pair.ag,d=dec(S.sym);
-  if(S.source!=="live")return{kind:"stale",title:"SIGNALS PAUSED",col:"var(--dim)",msg:"The data is not live ("+(S.source==="snapshot"?"saved snapshot":S.source)+"). A trade signal on old prices would be wrong, so none is given. It resumes as soon as the live connection is back."};
-  if(ag.dir==="ESPERAR"){
-    var st0=buildSetup(S.mode,S.A,ag);
-    return{kind:"none",title:"NO TRADE",col:"var(--warn)",msg:"The timeframes do not agree ("+pct(ag.conf)+" bullish score, need 58%+ for long or 42%- for short). Stay out.",
-      trig:st0&&st0.upTrigger!=null?"Re-check if price closes above "+usd(st0.upTrigger,d)+" (long idea) or below "+usd(st0.dnTrigger,d)+" (short idea).":""};
+function posStructBreak(P){
+  var tf=ZXTF[P.mode],s=sideSign(P.side);if(!S.data[tf]||!S.A[tf])return null;
+  var X=structCalc(tf,true);if(!X)return null;
+  for(var j=X.ev.length-1;j>=0;j--){
+    var e=X.ev[j];if(e.kind!=="CHoCH")continue;
+    var t=barOpenT(tf,e.i,X.n)+BARMS[tf];if(t<=P.t)break;
+    if(e.dir===-s)return{tf:tf,t:t,e:e};
   }
-  var side=ag.dir,st=side==="LONG"?pair.L:pair.S;if(!st||st.entry==null)return null;
-  var g=scanSide(S.mode,side,st,ag),a=S.A[M.anchor]||st.a,h=S.A[HIGHER[a.tf]],s=sideSign(side),opp=s>0?"BEARISH":"BULLISH",blk=[];
-  if(h&&h.trend===opp)blk.push(h.tf+" trend is against you ("+opp.toLowerCase()+")");
-  if(S.mode==="SCALP"||S.mode==="DAY"){var rc=revCount(side);if(rc.have&&rc.opp>=2)blk.push("1m/5m show "+rc.opp+" reversal signs against you");}
-  if(isFinite(a.rsiV)&&(s>0?a.rsiV>72:a.rsiV<28))blk.push("RSI "+Math.round(a.rsiV)+" is exhausted");
-  if(st.rr1<1.5)blk.push("Target 1 only pays "+st.rr1.toFixed(1)+"R (need 1.5R+)");
-  var market=st.entryNote==="Market",o={side:side,st:st,g:g,ag:ag,blk:blk,d:d};
-  if(!market&&s*(S.price-st.entry)<=0)blk.push("the pullback entry is already behind price");
-  var colS=s>0?"var(--up)":"var(--dn)";
-  if(blk.length){o.kind="wait";o.title="WAIT";o.col="var(--warn)";o.msg="The "+side.toLowerCase()+" idea is there but not safe to enter: "+blk[0]+".";return o;}
-  if(g.grade==="A"){
-    if(market){o.kind="enter";o.title="ENTER "+side+" NOW";o.col=colS;o.msg="All the main checks agree ("+g.pass+" of "+g.tot+"). Enter at market, place the stop right away.";}
-    else{o.kind="limit";o.title="PLACE "+side+" LIMIT";o.col=colS;o.msg="Direction is confirmed ("+g.pass+" of "+g.tot+") but price is stretched. Put a limit order at "+usd(st.entry,d)+" instead of chasing. Cancel it if price reaches Target 1 first or the signal turns to WAIT.";}
-    return o;}
-  if(g.grade==="B"){o.kind="almost";o.title="ALMOST · NOT YET";o.col="var(--warn)";o.msg=g.pass+" of "+g.tot+" checks pass. Do not enter yet. Missing: "+g.wait.slice(0,2).join(" · ")+".";return o;}
-  o.kind="none";o.title="NO TRADE";o.col="var(--warn)";o.msg="Only "+g.pass+" of "+g.tot+" checks pass for "+side.toLowerCase()+". Stay out.";return o;
-}
-function exitPlan(side,st,d,mode){
-  var s=sideSign(side),opp=s>0?"short":"long",a=S.A[MODES[mode].anchor]||st.a;
-  return'<ul class="chk" style="margin-top:10px"><li style="color:var(--dn)">■ Stop '+usd(st.sl,d)+': if price touches it, close everything. No exceptions, no moving it away.</li>'+
-    '<li style="color:var(--up)">■ Target 1 '+usd(st.tp1,d)+': close half and move the stop to your entry. The trade can no longer lose.</li>'+
-    '<li style="color:var(--up)">■ Target 2 '+usd(st.tp2,d)+': close the rest. After target 1 the stop trails 1.5 ATR behind the best price.</li>'+
-    '<li style="color:var(--warn)">■ Leave early if the '+mode+' score flips to '+opp+' (score '+(s>0?"42% or lower":"58% or higher")+') or the '+a.tf+' trend turns '+(s>0?"bearish":"bullish")+'.</li></ul>';
-}
-function sigCard(){
-  var P=POS[S.sym];if(P)return posCard(P);
-  var x=sigCalc();if(!x)return"";
-  var h='<div class="card hero" style="--c:'+x.col+'"><div class="row"><h2>Trade signal · '+MODES[S.mode].label+'</h2><span class="lbl">'+(S.source==="live"?'<span style="color:var(--up)">● live</span> '+stamp(S.asOf):'paused')+'</span></div>'+
-    '<div class="sigv" style="color:'+x.col+'">'+x.title+'</div><p class="msg" style="margin:4px 0 0">'+x.msg+'</p>';
-  if(x.trig)h+='<p class="msg" style="margin:6px 0 0">'+x.trig+'</p>';
-  if(x.st&&(x.kind==="enter"||x.kind==="limit")){
-    h+=setupCells(x.st)+exitPlan(x.side,x.st,x.d,S.mode)+'<div class="row" style="margin-top:10px;gap:8px"><button class="btn" style="flex:1;border-color:'+x.col+';color:'+x.col+'" data-pos="open">I entered this trade</button></div>';
-  }else if(x.st&&(x.kind==="almost"||x.kind==="wait")){
-    h+='<div class="sub" style="margin-top:8px">If it triggers: entry '+usd(x.st.entry,x.d)+' · stop '+usd(x.st.sl,x.d)+' · target 1 '+usd(x.st.tp1,x.d)+'</div>';
-    if(x.blk&&x.blk.length>1)h+='<ul class="chk">'+x.blk.slice(1).map(function(t){return'<li class="no">✗ '+t+'</li>';}).join("")+'</ul>';
-  }
-  var L=TLOG.filter(function(t){return t.sym===S.sym;}).slice(-5);
-  if(L.length){var tot=L.reduce(function(a,t){return a+t.r;},0);h+='<div class="sub" style="margin-top:10px">Your last '+L.length+' closed trades: <b class="num '+(tot>=0?"up":"dn")+'">'+(tot>=0?"+":"")+tot.toFixed(1)+'R</b> · '+L.map(function(t){return(t.r>=0?"+":"")+t.r.toFixed(1);}).join(", ")+'</div>';}
-  h+='<div class="msg" style="margin-top:8px;font-size:11px">Rule-based from the indicators on this page. It has not been backtested for profit. Risk a fixed small amount per trade.</div></div>';
-  return h;
+  return null;
 }
 function posCard(P){
-  var d=dec(S.sym),s=sideSign(P.side),ag=aggregate(P.mode,S.A),a=S.A[MODES[P.mode].anchor]||S.A[Object.keys(S.A)[0]],live=S.source==="live";
-  if(live)posAdvance(P);
-  var pr=S.price,r=rOf(P,pr),stop=trailStop(P),title,col,msg,act=null,opp=s>0?"SHORT":"LONG",oppT=s>0?"BEARISH":"BULLISH";
-  if(P.stopHit){title="EXIT NOW · STOP HIT";col="var(--dn)";msg=(P.tp1Hit?"Trailing stop":"Stop")+" at "+usd(P.stopAt!=null?P.stopAt:stop,d)+" was reached. Close the position if it is still open.";act="stop";}
-  else if(P.tp2Hit){title="EXIT · TARGET 2 REACHED";col="var(--up)";msg="Price reached "+usd(P.tp2,d)+". Close the rest and take the profit.";act="tp";}
-  else if(ag.dir===opp){title="EXIT · BIAS FLIPPED";col="var(--dn)";msg="The "+MODES[P.mode].label+" score now favors "+opp.toLowerCase()+" ("+pct(ag.conf)+"). Close the position, do not wait for the stop.";act="flip";}
-  else if(P.tp1Hit){title="TAKE PROFIT · TARGET 1 HIT";col="var(--up)";msg="Close half now if you have not. Stop is now "+usd(stop,d)+" (entry or trailing). Remaining target "+usd(P.tp2,d)+".";}
-  else if(a&&a.trend===oppT){title="REDUCE OR EXIT";col="var(--warn)";msg="The "+a.tf+" trend turned "+oppT.toLowerCase()+" against you. Close it or cut the size and keep the stop.";}
-  else if((P.mode==="SCALP"||P.mode==="DAY")&&revCount(P.side).opp>=2){title="TIGHTEN THE STOP";col="var(--warn)";msg="1m/5m show "+revCount(P.side).opp+" reversal signs against you. Move the stop closer or take what you have.";}
-  else{title="HOLD";col="var(--up)";msg="Nothing says leave. Keep the stop at "+usd(stop,d)+" and wait for target 1 at "+usd(P.tp1,d)+".";}
+  var d=dec(S.sym),s=sideSign(P.side),live=S.source==="live";
+  if(live){posAdvance(P);savePos();}
+  var pr=S.price,r=rOf(P,pr),stop=trailStop(P),title,col,msg,sb=live?posStructBreak(P):null;
+  if(P.stopHit){title="EXIT NOW · STOP HIT";col="var(--dn)";msg=(P.tp1Hit?"Trailing stop":"Stop")+" at "+usd(P.stopAt!=null?P.stopAt:stop,d)+" was reached. Close the position if it is still open.";}
+  else if(P.tp2Hit){title="EXIT · TARGET 2 REACHED";col="var(--up)";msg="Price reached "+usd(P.tp2,d)+". Close the rest and take the profit.";}
+  else if(sb){title="EXIT · STRUCTURE BROKE";col="var(--dn)";msg="A closed "+sb.tf+" CHoCH "+zArrow(-s)+" ("+agoText(Date.now()-sb.t)+") broke the structure against you. "+(P.tp1Hit?"Close what is left.":"Close the position now or at least cut it in half, do not wait for the stop.");}
+  else if(P.tp1Hit){title="TAKE PROFIT · TARGET 1 HIT";col="var(--up)";msg="Close half now if you have not. The stop is now "+usd(stop,d)+" (entry, then trailing). Remaining target "+usd(P.tp2,d)+".";}
+  else{title="HOLD";col="var(--up)";msg="The plan is intact. Keep the stop at "+usd(stop,d)+" and wait for target 1 at "+usd(P.tp1,d)+". Leave early only if a closed "+ZXTF[P.mode]+" candle breaks structure against you.";}
   if(!live)msg+=" (Data is not live, this status may be outdated.)";
-  var h='<div class="card hero" style="--c:'+col+'"><div class="row"><h2>Your position · '+P.side+' '+MODES[P.mode].label+'</h2><span class="lbl">opened '+agoText(Date.now()-P.t)+'</span></div>'+
+  return'<div class="card hero" style="--c:'+col+'"><div class="row"><h2>Your position · '+P.side+' '+MODES[P.mode].label+'</h2><span class="lbl">opened '+agoText(Date.now()-P.t)+'</span></div>'+
     '<div class="sigv" style="color:'+col+'">'+title+'</div><p class="msg" style="margin:4px 0 0">'+msg+'</p>'+
     '<div class="quad">'+cell("Entry",usd(P.entry,d),"price now "+usd(pr,d))+cell("Open result",'<span class="'+(r>=0?"up":"dn")+'">'+(r>=0?"+":"")+r.toFixed(2)+'R</span>',(s*(pr-P.entry)/P.entry*100).toFixed(2)+"% on price")+
     cell("Stop",usd(stop,d),P.tp1Hit?"moved (breakeven/trailing)":"original stop","var(--dn)")+cell("Targets",usd(P.tp1,d)+" / "+usd(P.tp2,d),(P.tp1Hit?"T1 hit":"T1 not yet")+(P.tp2Hit?" · T2 hit":""),"var(--up)")+'</div>'+
     '<div class="row" style="margin-top:10px;gap:8px"><button class="btn" style="flex:1" data-pos="close">I closed it</button></div></div>';
-  return h;
 }
-function posOpen(){
-  var x=sigCalc();if(!x||!x.st||!(x.kind==="enter"||x.kind==="limit"))return;
-  var st=x.st;
-  POS[S.sym]={side:x.side,mode:S.mode,entry:x.kind==="enter"?S.price:st.entry,sl:st.sl,tp1:st.tp1,tp2:st.tp2,atr:st.atr,t:Date.now(),lastT:S.tF[S.A&&S.data["5m"]?"5m":"15m"]||Date.now(),peak:x.kind==="enter"?S.price:st.entry,tp1Hit:false,tp2Hit:false,stopHit:false};
+function posOpen(id){
+  var mode=String(id||"").split("|")[0];if(!MODES[mode])return;
+  var Z=zLive(mode),x=null;Z.items.forEach(function(y){if(y.p.id===id)x=y;});if(!x)return;
+  var p=x.p,market=x.L.st==="ENTER"||x.L.st==="INZONE"||x.L.st==="LATE",fd=["5m","15m"].filter(function(t){return S.tF[t];})[0];
+  var ent=market?S.price:p.entry;
+  POS[S.sym]={planId:id,side:p.sideTxt,mode:mode,entry:ent,sl:p.stop,tp1:p.tp1,tp2:p.tp2,atr:p.az,t:Date.now(),lastT:fd?S.tF[fd]:Date.now(),peak:ent,tp1Hit:false,tp2Hit:false,stopHit:false};
   savePos();
 }
 function posClose(){
@@ -1302,6 +1326,141 @@ function posClose(){
   var ex=P.stopHit&&P.stopAt!=null?P.stopAt:S.price;
   TLOG.push({sym:S.sym,side:P.side,mode:P.mode,entry:P.entry,exit:ex,r:rOf(P,ex),t:Date.now()});
   delete POS[S.sym];savePos();
+}
+/* ----- Summary verdict card and mode overview ----- */
+function actBtn(x,col){
+  var st=x.L.st;if(!(st==="ENTER"||st==="LIMIT"||st==="INZONE"))return"";
+  return'<button class="btn" style="flex:1;border-color:'+col+';color:'+col+'" data-pos="open" data-plan="'+x.p.id+'">'+(st==="LIMIT"?"My limit filled":"I entered this trade")+'</button>';
+}
+function sigCard(){
+  var P=POS[S.sym];if(P)return posCard(P);
+  var V=zVerdict(S.mode),d=dec(S.sym),M=MODES[S.mode];
+  var h='<div class="card hero" style="--c:'+V.col+'"><div class="row"><h2>Trade signal · '+M.label+'</h2><span class="lbl">'+(S.source==="live"?'<span style="color:var(--up)">● live</span> candle-close levels':'paused')+'</span></div>'+
+    '<div class="sigv" style="color:'+V.col+'">'+V.title+'</div><p class="msg" style="margin:4px 0 0">'+V.msg+'</p>';
+  if(V.best){
+    var p=V.best.p;
+    h+='<div class="quad">'+cell("Entry",usd(p.entry,d),"zone "+usd(p.bottom,d)+" – "+usd(p.top,d))+cell("Stop",usd(p.stop,d),"risk "+usd(p.risk,d),"var(--dn)")+
+      cell("Target 1",usd(p.tp1,d),p.tp1n+" · "+p.rr1.toFixed(1)+"R","var(--up)")+cell("Target 2",usd(p.tp2,d),p.tp2n+" · "+p.rr2.toFixed(1)+"R","var(--up)")+'</div>'+
+      '<div class="sub" style="margin-top:8px">Grade '+p.grade+' · '+p.title+'</div>'+
+      '<div class="row" style="margin-top:10px;gap:8px">'+actBtn(V.best,V.col)+'<button class="btn" style="flex:1" data-tab="setups" data-plan="'+p.id+'">Show on chart</button></div>';
+  }
+  var L=TLOG.filter(function(t){return t.sym===S.sym;}).slice(-5);
+  if(L.length){var tot=L.reduce(function(a,t){return a+t.r;},0);h+='<div class="sub" style="margin-top:10px">Your last '+L.length+' closed trades: <b class="num '+(tot>=0?"up":"dn")+'">'+(tot>=0?"+":"")+tot.toFixed(1)+'R</b> · '+L.map(function(t){return(t.r>=0?"+":"")+t.r.toFixed(1);}).join(", ")+'</div>';}
+  h+='<div class="msg" style="margin-top:8px;font-size:11px">Levels are built from closed candles and only change when a candle closes. Rule-based, not backtested for profit. Risk a fixed small amount per trade.</div></div>';
+  return h;
+}
+function modesCard(){
+  var d=dec(S.sym),rows=Object.keys(MODES).map(function(k){
+    var V=zVerdict(k),b=V.best;
+    var right=b?'<span class="num" style="font-size:11.5px">'+usd(b.p.entry,d)+'</span>':'';
+    var left=b?chip(b.p.sideTxt,b.p.sideTxt)+' <span class="gr" style="--c:'+GCOL[b.p.grade]+'">'+b.p.grade+'</span> <span style="color:'+V.col+';font-size:12px;font-weight:700">'+V.short+'</span>':'<span class="mut" style="font-size:12px">'+V.short+'</span>';
+    return'<button class="mrow'+(k===S.mode?" on":"")+'" data-mode="'+k+'"><span><b>'+MODES[k].label+'</b> '+left+'</span>'+right+'</button>';
+  }).join("");
+  return'<div class="card"><div class="lbl" style="margin-bottom:2px">Zone setups by style</div>'+rows+'</div>';
+}
+var GCOL={A:"var(--up)",B:"var(--warn)",C:"var(--dim)"};
+/* ----- zone map: candles, FVG/OB boxes, volume profile, selected plan ----- */
+function zMapSVG(Z,selId){
+  var R=Z.R,C=R.cfg,tf=C.zones[0],d=S.data[tf],n=d.c.length,N=Math.min(n,tf==="1W"?60:80),i0=n-N,i,sel=null,vp=R.vp;
+  var W=340,H=300,pl=6,pr=80,vw=42,pt=8,pb=8,x1=W-pr-vw,t0=barOpenT(tf,i0,n);
+  Z.items.forEach(function(x){if(x.p.id===selId)sel=x;});
+  var lo=Infinity,hi=-Infinity;
+  for(i=i0;i<n;i++){if(d.h[i]>hi)hi=d.h[i];if(d.l[i]<lo)lo=d.l[i];}
+  if(S.price>hi)hi=S.price;if(S.price<lo)lo=S.price;
+  if(sel){
+    [sel.p.entry,sel.p.stop,sel.p.tp1].forEach(function(v){if(v>hi)hi=v;if(v<lo)lo=v;});
+    var rg=hi-lo;if(sel.p.tp2<hi+0.35*rg&&sel.p.tp2>lo-0.35*rg){if(sel.p.tp2>hi)hi=sel.p.tp2;if(sel.p.tp2<lo)lo=sel.p.tp2;}
+  }
+  var pad=(hi-lo)*0.04;lo-=pad;hi+=pad;
+  function y(v){return pt+(H-pt-pb)*(1-(v-lo)/(hi-lo));}
+  function x(k){return pl+(x1-pl)*((k-i0+0.5)/N);}
+  var s="",bw=Math.max(1.4,Math.min(5,(x1-pl)/N*0.7));
+  /* volume profile bars (right side) */
+  if(vp){
+    var bh=Math.max(1,(H-pt-pb)*vp.bw/(hi-lo)-0.6);
+    vp.bins.forEach(function(v,b){var pLo=vp.lo+b*vp.bw,pHi=pLo+vp.bw;if(pHi<lo||pLo>hi)return;
+      var len=vw*v/vp.max,inVA=b>=vp.vaLo&&b<=vp.vaHi;
+      s+='<rect x="'+(W-pr-len).toFixed(1)+'" y="'+y(pHi).toFixed(1)+'" width="'+len.toFixed(1)+'" height="'+bh.toFixed(1)+'" fill="'+(inVA?"var(--acc)":"var(--dim)")+'" opacity="'+(inVA?".34":".28")+'"/>';});
+  }
+  /* zones */
+  var zs=R.raw.filter(function(z){return z.top>=lo&&z.bottom<=hi;}),pin={};
+  if(sel)sel.p.members.forEach(function(z){pin[z.kind+z.tf+z.t]=1;});
+  zs.sort(function(a,b){return(pin[b.kind+b.tf+b.t]?1:0)-(pin[a.kind+a.tf+a.t]?1:0)||Math.abs((a.top+a.bottom)/2-S.price)-Math.abs((b.top+b.bottom)/2-S.price);});
+  zs.slice(0,12).forEach(function(z){
+    var col=z.side>0?"var(--up)":"var(--dn)",idx=(z.t-t0)/BARMS[tf]+i0,xs=Math.max(pl,x(Math.max(idx,i0))-bw/2),yt=y(z.top),yb=y(z.bottom),hh=Math.max(2,yb-yt),isP=pin[z.kind+z.tf+z.t];
+    s+='<rect x="'+xs.toFixed(1)+'" y="'+yt.toFixed(1)+'" width="'+Math.max(2,x1-xs).toFixed(1)+'" height="'+hh.toFixed(1)+'" fill="'+col+'" opacity="'+(z.kind==="OB"?".24":".13")+'" stroke="'+(isP?"var(--fg)":col)+'" stroke-width="'+(isP?1.4:.8)+'"'+(z.kind==="FVG"?' stroke-dasharray="3 2"':'')+'/>'+
+      '<text class="t" x="'+(xs+2).toFixed(1)+'" y="'+(yt+8).toFixed(1)+'" style="fill:'+col+';font-size:8px">'+z.kind+' '+z.tf+'</text>';
+  });
+  /* candles with real opens */
+  for(i=i0;i<n;i++){
+    var up=d.c[i]>=d.o[i],col2=up?"var(--up)":"var(--dn)",cx=x(i).toFixed(1);
+    s+='<line x1="'+cx+'" x2="'+cx+'" y1="'+y(d.h[i]).toFixed(1)+'" y2="'+y(d.l[i]).toFixed(1)+'" stroke="'+col2+'" stroke-width="1"/>'+
+      '<rect x="'+(x(i)-bw/2).toFixed(1)+'" y="'+y(Math.max(d.o[i],d.c[i])).toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+Math.max(1,Math.abs(y(d.o[i])-y(d.c[i]))).toFixed(1)+'" fill="'+col2+'"/>';
+  }
+  var labs=[];
+  function hl(v,col,txt,dash,bold){if(!(v>=lo&&v<=hi))return;s+='<line x1="'+pl+'" x2="'+(W-pr)+'" y1="'+y(v).toFixed(1)+'" y2="'+y(v).toFixed(1)+'" stroke="'+col+'" stroke-width="'+(bold?1.3:1)+'"'+(dash?' stroke-dasharray="4 3"':'')+' opacity=".9"/>';labs.push({y:y(v),t:txt+" "+fmtN(v,S.price),col:col,bold:bold});}
+  if(vp){hl(vp.poc,"var(--warn)","POC",false);hl(vp.vah,"var(--mut)","VAH",true);hl(vp.val,"var(--mut)","VAL",true);}
+  if(sel){hl(sel.p.entry,"var(--fg)","ENT",true,1);hl(sel.p.stop,"var(--dn)","SL",true,1);hl(sel.p.tp1,"var(--up)","TP1",true,1);hl(sel.p.tp2,"var(--up)","TP2",true,0);}
+  hl(S.price,"var(--acc)","",false,1);
+  labs.sort(function(a,b){return a.y-b.y;});for(i=1;i<labs.length;i++){if(labs[i].y-labs[i-1].y<10)labs[i].y=labs[i-1].y+10;}
+  var tx=labs.map(function(l){return'<text class="t'+(l.bold?" tb":"")+'" x="'+(W-pr+4)+'" y="'+(l.y+3).toFixed(1)+'" style="fill:'+l.col+'">'+l.t+'</text>';}).join("");
+  return'<svg class="chart" style="display:block;margin:0 auto;max-width:600px" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Zone map '+tf+'">'+s+tx+'</svg>';
+}
+/* ----- Setups tab ----- */
+function biasWord(t){return t>0?"UP":t<0?"DOWN":"RANGE";}
+function planChecks(Z,p){
+  var C=Z.R.cfg,d=dec(S.sym),it=[],vp=Z.R.vp;
+  function add(ok,txt){it.push('<li class="'+(ok?"ok":"no")+'">'+(ok?"✓ ":"✗ ")+txt+'</li>');}
+  var ob=p.members.filter(function(z){return z.kind==="OB";})[0],fv=p.members.filter(function(z){return z.kind==="FVG";})[0];
+  add(!!ob,ob?"Order block "+ob.tf+" "+usd(ob.bottom,d)+" – "+usd(ob.top,d)+" (the move after it was "+ob.disp.toFixed(1)+" ATR)":"No order block in this zone");
+  add(!!fv,fv?"Fair value gap "+fv.tf+" "+usd(fv.bottom,d)+" – "+usd(fv.top,d)+(fv.fill>0?" ("+Math.round(fv.fill*100)+"% filled)":" (untouched)"):"No fair value gap in this zone");
+  add(p.vp,p.vp?"Volume profile "+p.vpHits.map(function(h){return h.n+" "+usd(h.p,d);}).join(", ")+" inside the zone":"No volume-profile level (POC, value area edge, high-volume node) in the zone");
+  add(p.aligned,p.aligned?C.bias+" structure is "+biasWord(Z.R.bias)+", with this trade":p.against?C.bias+" structure is "+biasWord(Z.R.bias)+": this is counter-trend":C.bias+" structure is a range");
+  add(p.pdOK,p.pdOK?"Zone is in the "+(p.side>0?"cheap (discount)":"expensive (premium)")+" half of the "+C.bias+" range":"Zone is in the "+(p.side>0?"expensive (premium)":"cheap (discount)")+" half of the "+C.bias+" range");
+  add(p.base.touches===0,p.base.touches===0?"Zone is fresh (price has not returned to it)":"Zone already tested "+p.base.touches+"×");
+  if(p.blocked)add(false,"An opposing "+p.blocked.n+" sits at "+usd(p.blocked.p,d)+" before target 1");
+  return'<ul class="chk">'+it.join("")+'</ul>';
+}
+function planCard(Z,x,label){
+  var p=x.p,L=x.L,d=dec(S.sym),col=zStCol(x),C=Z.R.cfg,sel=S.selPlan===p.id,live=L.st==="ENTER"||L.st==="LIMIT"||L.st==="INZONE";
+  var h='<div class="card hero" style="--c:'+col+'"><div class="row"><span>'+chip(p.sideTxt,p.sideTxt)+' <span class="gr" style="--c:'+GCOL[p.grade]+'">Grade '+p.grade+'</span></span><span class="lbl">'+label+'</span></div>'+
+    '<div class="sub" style="margin-top:6px"><b>'+p.title+'</b></div>'+
+    '<div class="sigv" style="color:'+col+';font-size:18px">'+(p.grade==="C"&&(L.st==="ENTER"||L.st==="LIMIT"||L.st==="INZONE")?"LOW QUALITY · SKIP":ZST[L.st]||L.st)+'</div>'+
+    '<p class="msg" style="margin:4px 0 0">'+(p.grade==="C"?"Grade C: not worth trading. Shown for context only. ":"")+planMsg(Z,x)+'</p>'+
+    '<div class="quad">'+cell("Entry (limit)",usd(p.entry,d),"zone "+usd(p.bottom,d)+" – "+usd(p.top,d))+cell("Stop",usd(p.stop,d),"risk "+usd(p.risk,d)+" ("+(p.risk/p.entry*100).toFixed(2)+"%)","var(--dn)")+
+    cell("Target 1",usd(p.tp1,d),p.tp1n+" · "+p.rr1.toFixed(1)+"R","var(--up)")+cell("Target 2",usd(p.tp2,d),p.tp2n+" · "+p.rr2.toFixed(1)+"R","var(--up)")+'</div>'+
+    planChecks(Z,p);
+  if(p.grade!=="C")h+='<ul class="chk" style="margin-top:8px"><li>▸ <b>Limit style:</b> a '+p.sideTxt.toLowerCase()+' limit at '+usd(p.entry,d)+', stop '+usd(p.stop,d)+'. Fewer fills, better price.</li>'+
+    '<li>▸ <b>Confirmation style:</b> wait for a '+C.trig+' candle to close '+(p.side>0?"above ":"below ")+(L.lvl!=null?usd(L.lvl,d)+" ":"the last swing ")+'after price touches the zone, then enter at market. Safer, a bit later.</li>'+
+    '<li>▸ Take half at target 1, move the stop to entry, trail the rest. Expected hold: '+C.hold+'.</li></ul>';
+  h+='<div class="row" style="margin-top:10px;gap:8px">'+(sel?"":'<button class="btn" style="flex:1" data-plan="'+p.id+'">Show on chart</button>')+(live&&p.grade!=="C"?actBtn(x,col):"")+'</div></div>';
+  return h;
+}
+function setups(){
+  var d=dec(S.sym),M=MODES[S.mode],V=zVerdict(S.mode),Z=V.Z,R=Z.R,html="";
+  if(V.kind==="paused"||V.kind==="need")return'<div class="card hero" style="--c:var(--dim)"><h2>Zone setups · '+M.label+'</h2><div class="sigv" style="color:var(--dim)">'+V.title+'</div><p class="msg" style="margin:4px 0 0">'+V.msg+'</p></div>'+modesCard();
+  var C=R.cfg,vp=R.vp,tfs=C.zones.join(" + ");
+  html+='<div class="card"><div class="row"><h2>'+M.label+' · zones on '+tfs+'</h2><span class="lbl">'+(S.source==="live"?'<span style="color:var(--up)">● live</span>':'')+'</span></div>'+
+    '<div class="sub" style="margin-top:4px">Bias '+C.bias+': <b style="color:'+(R.bias>0?"var(--up)":R.bias<0?"var(--dn)":"var(--warn)")+'">'+biasWord(R.bias)+'</b> · confirm on '+C.trig+' · hold '+C.hold+'</div>'+
+    (vp?'<div class="sub">Volume profile ('+C.vpTxt+'): POC <b class="num">'+usd(vp.poc,d)+'</b> · value area '+usd(vp.val,d)+' – '+usd(vp.vah,d)+'</div>':'')+
+    '<div class="sub" style="margin-top:2px">Levels updated at the last '+C.trig+' candle close: '+stamp(R.asOf)+'. They stay fixed until the next close; only the status below follows price.</div></div>';
+  var selId=S.selPlan,has=false;Z.items.forEach(function(x){if(x.p.id===selId)has=true;});
+  if(!has){selId=V.best?V.best.p.id:(Z.items[0]?Z.items[0].p.id:null);S.selPlan=selId;}
+  html+='<div class="card"><div class="row" style="margin-bottom:6px"><h2>Zone map '+C.zones[0]+'</h2><span class="lbl">now '+usd(S.price,d)+'</span></div>'+zMapSVG(Z,selId)+
+    '<p class="foot" style="margin:6px 0 0"><span style="color:var(--up)">■</span> demand (long) · <span style="color:var(--dn)">■</span> supply (short) · solid = order block, dashed = FVG · bars on the right = volume profile · white outline = selected plan</p></div>';
+  [1,-1].forEach(function(sd){
+    var best=null;
+    Z.items.forEach(function(x){if(x.p.side!==sd)return;if(!best||(best.p.grade==="C"&&x.p.grade!=="C"))best=x;});
+    if(best&&V.best&&V.best.p.side===sd)best=V.best;
+    if(best)html+=planCard(Z,best,sd>0?"Best long zone":"Best short zone");
+    else html+='<div class="card"><div class="row"><span>'+chip(sd>0?"LONG":"SHORT",sd>0?"LONG":"SHORT")+'</span><span class="lbl">No zone</span></div><p class="msg" style="margin:6px 0 0">No fresh '+(sd>0?"demand":"supply")+' zone near price on '+tfs+'. Nothing to do on this side.</p></div>';
+  });
+  var shownIds={};[1,-1].forEach(function(sd){var b=null;Z.items.forEach(function(x){if(x.p.side!==sd)return;if(!b||(b.p.grade==="C"&&x.p.grade!=="C"))b=x;});if(b&&V.best&&V.best.p.side===sd)b=V.best;if(b)shownIds[b.p.id]=1;});
+  var rest=Z.items.filter(function(x){return!shownIds[x.p.id];});
+  if(rest.length)html+='<div class="card"><div class="lbl" style="margin-bottom:2px">Other zones in this style</div>'+rest.map(function(x){
+    return'<button class="mrow'+(x.p.id===selId?" on":"")+'" data-plan="'+x.p.id+'"><span>'+chip(x.p.sideTxt,x.p.sideTxt)+' <span class="gr" style="--c:'+GCOL[x.p.grade]+'">'+x.p.grade+'</span> <span style="font-size:12px">'+x.p.title+'</span></span><span class="num" style="font-size:11.5px">'+usd(x.p.entry,d)+'</span></button>';}).join("")+'</div>';
+  html+=modesCard();
+  return html+'<p class="foot">Zones: fair value gaps (3-candle gaps), order blocks (last opposite candle before a structure break) and the volume profile. A = all three stacked in one area with the trend, B = two of three, C = skip. Zones and levels are computed only from closed candles, so they do not move with every tick. Rule-based, not backtested for profit.</p>';
 }
 
 function resumen(ag,st){
@@ -1314,13 +1473,13 @@ function resumen(ag,st){
     '<ul class="notes">'+why+'</ul>';
   if(ag.dir==="ESPERAR"){
     hero+='<div class="quad">'+cell("Bullish scenario","Close above "+usd(st.upTrigger,d),"First resistance","var(--up)")+cell("Bearish scenario","Break below "+usd(st.dnTrigger,d),"First support","var(--dn)")+'</div>';
-  }else hero+=banner(statusFor(S.mode,ag.dir,st,ag.dir))+setupCells(st);
+  }else hero+='<p class="msg" style="margin:8px 0 0;font-size:11.5px">Context only: this indicator vote does not create trades. The zone setups above do.</p>';
   hero+='</div>';
   var chart='<div class="card"><div class="row" style="margin-bottom:6px"><h2>Price '+a.tf+'</h2><span class="lbl"><span style="color:var(--acc)">━</span> Price  <span style="color:var(--warn)">━</span> EMA21  <span style="color:var(--dim)">━</span> EMA50</span></div>'+chartSVG(a,st)+'</div>';
   function lvList(arr,cls){return arr.slice(0,3).map(function(x){return'<li><span class="num '+cls+'">'+usd(x.p,d)+'</span><i>'+(x.name||x.n+'× touches')+'</i></li>';}).join("")||'<li class="mut">No levels</li>';}
   var lv='<div class="card"><div class="lv"><div><div class="lbl dn">Resistance</div><ul>'+lvList(st.res,"dn")+'</ul></div><div><div class="lbl up">Support</div><ul>'+lvList(st.sup,"up")+'</ul></div></div></div>';
   var heat='<div class="card"><div class="lbl" style="margin-bottom:8px">Bias by timeframe (0 bearish · 100 bullish)</div><div class="heat">'+TFS.map(function(tf){var x=S.A[tf];return x?'<div class="hcell" style="--c:'+tcol(x.trend)+'"><b>'+tf+'</b><span>'+Math.round(x.bull)+'</span></div>':'<div class="hcell" style="--c:var(--dim)"><b>'+tf+'</b><span>—</span></div>';}).join("")+'</div></div>';
-  return trmCard()+sigCard()+scanCard()+(S.mode==='SCALP'||S.mode==='DAY'?revCard(ag):'')+hero+sides()+chart+lv+heat;
+  return trmCard()+sigCard()+modesCard()+(S.mode==='SCALP'||S.mode==='DAY'?revCard(ag):'')+hero+chart+lv+heat;
 }
 
 function matrix(){
@@ -1364,12 +1523,13 @@ function indTab(){
   return'<div class="indwrap"><div>'+map+'</div><div class="indR"><div class="card"><div class="row" style="margin-bottom:10px"><h2>Detail</h2><span class="lbl">Timeframe</span></div>'+sel+'</div><div class="tbl">'+rows+'</div></div></div>';
 }
 
-var lastPair=null;
 /* ===== Market structure: swings, HH/HL/LH/LL, BOS, CHoCH and liquidity sweeps (1m, 5m, 15m, 1H scalp frames; 4H and 1D for the trend) ===== */
 var ST_TFS=["1m","5m","15m","1H"],ST_HTF=["4H","1D"],ST_ALL=["1m","5m","15m","1H","4H","1D"];
 var ST_K={"1m":3,"5m":3,"15m":3,"1H":3,"4H":2,"1D":2};
-function structCalc(tf){
-  var a=S.A[tf];if(!a||!a.h||a.c.length<40)return null;
+function structCalc(tf,closed){
+  var a=S.A[tf];
+  if(closed){var dd=S.data[tf];if(!dd||!a)return null;var ac=atrArr(dd.h,dd.l,dd.c);a={tf:tf,h:dd.h,l:dd.l,c:dd.c,atr:ac[ac.length-1]};}
+  if(!a||!a.h||a.c.length<40)return null;
   var h=a.h,l=a.l,c=a.c,n=c.length,k=ST_K[tf]||3,atr=(isFinite(a.atr)&&a.atr>0)?a.atr:(h[n-2]-l[n-2])||1,minMove=0.6*atr,i,j;
   /* swing points: a bar whose high (low) is the extreme of k bars on each side; only closed bars, so they never repaint */
   var raw=[];
@@ -1401,12 +1561,12 @@ function structCalc(tf){
     while(pi<piv.length&&piv[pi].ci<=i){var q=piv[pi++];var o={p:q.p,i:q.i,brk:false,sw:false};if(q.t==="H")aH=o;else aL=o;}
     var broke=false;
     if(aH&&!aH.brk){
-      if(c[i]>aH.p){if(ev.length&&ev[ev.length-1].kind==="SWEEP"&&ev[ev.length-1].li===aH.i&&i-ev[ev.length-1].i<=3)ev.pop();ev.push({i:i,dir:1,kind:trend===-1?"CHoCH":"BOS",level:aH.p,li:aH.i,live:i===n-1});aH.brk=true;trend=1;broke=true;}
-      else if(h[i]>aH.p&&!aH.sw){ev.push({i:i,dir:-1,kind:"SWEEP",level:aH.p,li:aH.i,live:i===n-1});aH.sw=true;}
+      if(c[i]>aH.p){if(ev.length&&ev[ev.length-1].kind==="SWEEP"&&ev[ev.length-1].li===aH.i&&i-ev[ev.length-1].i<=3)ev.pop();ev.push({i:i,dir:1,kind:trend===-1?"CHoCH":"BOS",level:aH.p,li:aH.i,live:!closed&&i===n-1});aH.brk=true;trend=1;broke=true;}
+      else if(h[i]>aH.p&&!aH.sw){ev.push({i:i,dir:-1,kind:"SWEEP",level:aH.p,li:aH.i,live:!closed&&i===n-1});aH.sw=true;}
     }
     if(!broke&&aL&&!aL.brk){
-      if(c[i]<aL.p){if(ev.length&&ev[ev.length-1].kind==="SWEEP"&&ev[ev.length-1].li===aL.i&&i-ev[ev.length-1].i<=3)ev.pop();ev.push({i:i,dir:-1,kind:trend===1?"CHoCH":"BOS",level:aL.p,li:aL.i,live:i===n-1});aL.brk=true;trend=-1;}
-      else if(l[i]<aL.p&&!aL.sw){ev.push({i:i,dir:1,kind:"SWEEP",level:aL.p,li:aL.i,live:i===n-1});aL.sw=true;}
+      if(c[i]<aL.p){if(ev.length&&ev[ev.length-1].kind==="SWEEP"&&ev[ev.length-1].li===aL.i&&i-ev[ev.length-1].i<=3)ev.pop();ev.push({i:i,dir:-1,kind:trend===1?"CHoCH":"BOS",level:aL.p,li:aL.i,live:!closed&&i===n-1});aL.brk=true;trend=-1;}
+      else if(l[i]<aL.p&&!aL.sw){ev.push({i:i,dir:1,kind:"SWEEP",level:aL.p,li:aL.i,live:!closed&&i===n-1});aL.sw=true;}
     }
   }
   var hiP=null,loP=null;
@@ -1553,26 +1713,196 @@ function structTab(){
   return trend+plan+rows+segs+chart+key;
 }
 
+/* ===== Zone engine: Fair Value Gaps, Order Blocks and Volume Profile, built from CLOSED candles only ===== */
+/* zones = highest timeframe first. bias = structure trend timeframe. trig = confirmation timeframe. tp = timeframes searched for targets. */
+var ZCFG={
+  SCALP:{bias:"1H",zones:["15m","5m"],trig:"1m",trigWin:10,vp:{tf:"15m",bars:96},tp:["5m","15m","1H"],hold:"minutes to about 2 hours",vpTxt:"last 24h"},
+  DAY:{bias:"4H",zones:["1H","15m"],trig:"5m",trigWin:8,vp:{tf:"1H",bars:120},tp:["15m","1H","4H"],hold:"a few hours up to a day",vpTxt:"last 5 days"},
+  SWING:{bias:"1D",zones:["4H","1H"],trig:"1H",trigWin:4,vp:{tf:"4H",bars:150},tp:["1H","4H","1D"],hold:"days up to 2 weeks",vpTxt:"last 25 days"},
+  CYCLE:{bias:"1W",zones:["1W","1D"],trig:"4H",trigWin:3,vp:{tf:"1D",bars:200},tp:["4H","1D","1W"],hold:"weeks to months",vpTxt:"last 200 days"}
+};
+var ZC={};
+function barOpenT(tf,k,n){return S.tF[tf]-(n-k)*BARMS[tf];}
+function atrClosed(tf){var d=S.data[tf];if(!d||d.c.length<20)return NaN;var a=atrArr(d.h,d.l,d.c);return a[a.length-1];}
+/* how far price has gone back into a zone since it formed. FVG dies when fully filled or closed through; OB dies when a candle closes through it */
+function zMitigate(z,d,from,n){
+  var j,inside=false,hgt=z.top-z.bottom;
+  for(j=from;j<n;j++){
+    var tch=z.side>0?d.l[j]<=z.top:d.h[j]>=z.bottom;
+    if(tch){
+      if(!inside){z.touches++;inside=true;}
+      var f=z.side>0?(z.top-d.l[j])/hgt:(d.h[j]-z.bottom)/hgt;if(f>z.fill)z.fill=Math.min(1,f);
+    }else inside=false;
+    if(z.side>0?d.c[j]<z.bottom:d.c[j]>z.top){z.dead=true;break;}
+    if(z.kind==="FVG"&&z.fill>=1){z.dead=true;break;}
+  }
+}
+function fvgScan(tf){
+  var d=S.data[tf],n=d.c.length,A=atrClosed(tf),out=[],i;
+  if(!isFinite(A))return out;
+  for(i=2;i<n;i++){
+    if(d.h[i-1]-d.l[i-1]<0.7*A)continue;
+    var bull=d.l[i]>d.h[i-2],bear=d.h[i]<d.l[i-2];
+    if(!bull&&!bear)continue;
+    var bot=bull?d.h[i-2]:d.h[i],top=bull?d.l[i]:d.l[i-2];
+    if(top-bot<0.1*A)continue;
+    var z={kind:"FVG",tf:tf,side:bull?1:-1,bottom:bot,top:top,i:i,t:barOpenT(tf,i,n),touches:0,fill:0,dead:false};
+    zMitigate(z,d,i+1,n);
+    if(!z.dead)out.push(z);
+  }
+  return out;
+}
+/* order block = last opposite candle before the move that broke structure (BOS or CHoCH) */
+function obScan(tf,X){
+  var d=S.data[tf],n=d.c.length,A=atrClosed(tf),o=d.o,out=[],byI={};
+  if(!X||!isFinite(A))return out;
+  X.ev.forEach(function(e){
+    if(e.kind==="SWEEP")return;
+    var s=e.dir,m=-1,j,k,ob=-1,ext;
+    if(s>0){var mn=Infinity;for(j=e.li;j<=e.i;j++)if(d.l[j]<mn){mn=d.l[j];m=j;}}
+    else{var mx=-Infinity;for(j=e.li;j<=e.i;j++)if(d.h[j]>mx){mx=d.h[j];m=j;}}
+    if(m<0)return;
+    for(k=m;k>=Math.max(0,m-3);k--){if(s>0?d.c[k]<o[k]:d.c[k]>o[k]){ob=k;break;}}
+    if(ob<0)return;
+    if(s>0){var hh=-Infinity;for(j=m;j<=e.i;j++)if(d.h[j]>hh)hh=d.h[j];ext=hh-d.l[m];}
+    else{var ll=Infinity;for(j=m;j<=e.i;j++)if(d.l[j]<ll)ll=d.l[j];ext=d.h[m]-ll;}
+    if(ext<1.2*A)return;
+    var hgt=d.h[ob]-d.l[ob];if(hgt<0.05*A||hgt>2.2*A)return;
+    var z={kind:"OB",tf:tf,side:s,bottom:d.l[ob],top:d.h[ob],i:ob,t:barOpenT(tf,ob,n),brk:e.kind,disp:ext/A,touches:0,fill:0,dead:false};
+    if(byI[ob]&&byI[ob].disp>=z.disp)return;
+    byI[ob]=z;
+  });
+  Object.keys(byI).forEach(function(k){var z=byI[k];zMitigate(z,d,Math.min(n,Math.max(z.i+1,0)),n);if(!z.dead)out.push(z);});
+  return out;
+}
+/* volume profile: each candle's volume is spread evenly over the price bins it covered */
+function vpCalc(tf,bars){
+  var d=S.data[tf];if(!d||!d.v||d.c.length<30)return null;
+  var n=d.c.length,from=Math.max(0,n-bars),A=atrClosed(tf),lo=Infinity,hi=-Infinity,j,b,tot0=0;
+  for(j=from;j<n;j++){if(d.l[j]<lo)lo=d.l[j];if(d.h[j]>hi)hi=d.h[j];tot0+=d.v[j];}
+  if(!(hi>lo)||!(tot0>0)||!isFinite(A))return null;
+  var nb=Math.max(30,Math.min(80,Math.round((hi-lo)/(0.2*A)))),bw=(hi-lo)/nb,raw=new Array(nb).fill(0);
+  for(j=from;j<n;j++){
+    var l=d.l[j],h=d.h[j],v=d.v[j];if(!(v>0))continue;
+    var b0=Math.min(nb-1,Math.floor((l-lo)/bw)),b1=Math.min(nb-1,Math.floor((h-lo)/bw));
+    if(h-l<1e-9){raw[b0]+=v;continue;}
+    for(b=b0;b<=b1;b++){var bl=lo+b*bw,ov=Math.min(h,bl+bw)-Math.max(l,bl);if(ov>0)raw[b]+=v*ov/(h-l);}
+  }
+  var sm=raw.map(function(x,i){return(i?raw[i-1]:x)*0.25+x*0.5+(i<nb-1?raw[i+1]:x)*0.25;}),tot=0,poc=0;
+  sm.forEach(function(x,i){tot+=x;if(x>sm[poc])poc=i;});
+  var a=poc,z=poc,acc=sm[poc];
+  while(acc<0.7*tot){var up=z+1<nb?sm[z+1]:-1,dn=a-1>=0?sm[a-1]:-1;if(up<0&&dn<0)break;if(up>=dn){z++;acc+=up;}else{a--;acc+=dn;}}
+  var mean=tot/nb,hvn=[],lvn=[];
+  for(b=1;b<nb-1;b++){
+    if(b!==poc&&sm[b]>sm[b-1]&&sm[b]>=sm[b+1]&&sm[b]>=1.3*mean)hvn.push({p:lo+(b+0.5)*bw,v:sm[b]});
+    if(sm[b]<sm[b-1]&&sm[b]<=sm[b+1]&&sm[b]<=0.55*mean)lvn.push({p:lo+(b+0.5)*bw,v:sm[b]});
+  }
+  hvn.sort(function(x,y){return y.v-x.v;});lvn.sort(function(x,y){return x.v-y.v;});
+  return{tf:tf,bars:n-from,lo:lo,hi:hi,bw:bw,bins:sm,max:sm[poc],poc:lo+(poc+0.5)*bw,pocI:poc,vah:lo+(z+1)*bw,val:lo+a*bw,vaLo:a,vaHi:z,hvn:hvn.slice(0,3),lvn:lvn.slice(0,3)};
+}
+function zStack(a,b,tol,cap){
+  var gap=Math.max(a.bottom,b.bottom)-Math.min(a.top,b.top);
+  return gap<=tol&&Math.max(a.top,b.top)-Math.min(a.bottom,b.bottom)<=cap;
+}
+function zMagnets(s,entry,R,C,vp,raw){
+  var m=[];
+  C.tp.forEach(function(tf){var X=R[tf]&&R[tf].X;if(!X)return;X.piv.forEach(function(p){if(s>0?(p.t==="H"&&p.p>entry):(p.t==="L"&&p.p<entry))m.push({p:p.p,n:"Swing "+(s>0?"high":"low")+" "+tf,kind:"swing"});});});
+  if(vp){
+    [["POC",vp.poc],["VAH",vp.vah],["VAL",vp.val]].forEach(function(x){if(s>0?x[1]>entry:x[1]<entry)m.push({p:x[1],n:x[0],kind:"vp"});});
+    vp.hvn.forEach(function(h){if(s>0?h.p>entry:h.p<entry)m.push({p:h.p,n:"High-volume level",kind:"vp"});});
+  }
+  raw.forEach(function(z){if(z.side===-s){var p=s>0?z.bottom:z.top;if(s>0?p>entry:p<entry)m.push({p:p,n:(s>0?"Supply ":"Demand ")+z.kind+" "+z.tf,kind:"zone"});}});
+  var c=S.ctx||{};
+  [["Previous day high",c.pdh],["Previous day low",c.pdl],["Previous week high",c.pwh],["Previous week low",c.pwl]].forEach(function(x){if(isFinite(x[1])&&(s>0?x[1]>entry:x[1]<entry))m.push({p:x[1],n:x[0],kind:"swing"});});
+  m.sort(function(x,y){return s>0?x.p-y.p:y.p-x.p;});
+  return m;
+}
+function zBuild(mode){
+  var C=ZCFG[mode],tfs=[],need=[];
+  [C.bias,C.trig,C.vp.tf].concat(C.zones).concat(C.tp).forEach(function(t){if(tfs.indexOf(t)<0)tfs.push(t);});
+  tfs.forEach(function(t){var d=S.data[t];if(!d||!d.o||d.c.length<40||!S.tF[t])need.push(t);});
+  if(need.length)return{ok:false,mode:mode,cfg:C,need:need};
+  var sig=S.sym+"|"+mode+"|"+S.source+"|"+tfs.map(function(t){return S.tF[t]+":"+S.data[t].c.length;}).join(",");
+  var hit=ZC[mode];if(hit&&hit.sig===sig)return hit.res;
+  var R={};tfs.forEach(function(t){R[t]={X:structCalc(t,true),atr:atrClosed(t)};});
+  var main=C.zones[0],Am=R[main].atr,low=C.zones[C.zones.length-1],dm=S.data[main],ref=dm.c[dm.c.length-1];
+  var raw=[];C.zones.forEach(function(t){raw=raw.concat(fvgScan(t),obScan(t,R[t].X));});
+  var vp=vpCalc(C.vp.tf,C.vp.bars),bX=R[C.bias].X,bias=bX?bX.trend:0,pd=null;
+  if(bX&&bX.hiP&&bX.loP&&bX.hiP.p>bX.loP.p)pd={hi:bX.hiP.p,lo:bX.loP.p,eq:(bX.hiP.p+bX.loP.p)/2};
+  var plans=[];
+  [1,-1].forEach(function(s){
+    var zs=raw.filter(function(z){return z.side===s&&(s>0?z.top<=ref+0.5*Am&&ref-z.top<=12*Am:z.bottom>=ref-0.5*Am&&z.bottom-ref<=12*Am);});
+    zs.sort(function(a,b){
+      return (b.kind==="OB"?1:0)-(a.kind==="OB"?1:0)||C.zones.indexOf(a.tf)-C.zones.indexOf(b.tf)||a.touches-b.touches||b.i-a.i;
+    });
+    var used=[],cls=[];
+    zs.forEach(function(z,ix){
+      if(used[ix])return;used[ix]=true;var cl=[z];
+      zs.forEach(function(y,jx){if(used[jx])return;if(zStack(z,y,0.35*Am,2.5*Am)){cl.push(y);used[jx]=true;}});
+      cls.push(cl);
+    });
+    cls.forEach(function(cl){var p=zPlan(cl,s,R,C,vp,raw,bias,pd,ref,Am,mode);if(p)plans.push(p);});
+  });
+  [1,-1].forEach(function(s){
+    var mine=plans.filter(function(p){return p.side===s;}).sort(function(a,b){return b.score-a.score||(a.id<b.id?-1:1);});
+    plans=plans.filter(function(p){return p.side!==s;}).concat(mine.slice(0,4));
+  });
+  plans.sort(function(a,b){return b.score-a.score||(a.id<b.id?-1:1);});
+  var dt=S.data[C.trig],res={ok:true,mode:mode,cfg:C,R:R,vp:vp,bias:bias,pd:pd,raw:raw,plans:plans,ref:ref,Am:Am,
+    asOf:S.tF[C.trig],sig:sig};
+  ZC[mode]={sig:sig,res:res};
+  return res;
+}
+function zPlan(cl,s,R,C,vp,raw,bias,pd,ref,Am,mode){
+  var base=cl[0],az=R[base.tf].atr;if(!isFinite(az)||az<=0)return null;
+  var ob=cl.some(function(z){return z.kind==="OB";}),fvg=cl.some(function(z){return z.kind==="FVG";});
+  var rb=Math.min.apply(null,cl.map(function(z){return z.bottom;})),rt=Math.max.apply(null,cl.map(function(z){return z.top;}));
+  var hgt=base.top-base.bottom,frac=hgt>1.2*az?0.35:0.5;
+  var entry=s>0?base.top-frac*hgt:base.bottom+frac*hgt;
+  var inter=cl.filter(function(z){return z.top>=base.bottom&&z.bottom<=base.top;});
+  var stop=s>0?Math.min.apply(null,inter.map(function(z){return z.bottom;}))-0.2*az:Math.max.apply(null,inter.map(function(z){return z.top;}))+0.2*az;
+  var risk=Math.abs(entry-stop);if(risk<0.25*az){stop=entry-s*0.25*az;risk=0.25*az;}
+  if(risk>3.5*az)return null;
+  /* volume-profile level inside the zone region */
+  var vpHits=[];
+  if(vp){
+    var tol=0.15*az,lv=[{n:"POC",p:vp.poc},{n:s>0?"VAL":"VAH",p:s>0?vp.val:vp.vah}];
+    vp.hvn.forEach(function(h){lv.push({n:"HVN",p:h.p});});
+    lv.forEach(function(l){if(l.p>=rb-tol&&l.p<=rt+tol)vpHits.push(l);});
+  }
+  var vpOn=vpHits.length>0,comps=(ob?1:0)+(fvg?1:0)+(vpOn?1:0);
+  var mid=(base.top+base.bottom)/2,pdOK=!pd||(s>0?mid<pd.eq:mid>pd.eq);
+  var fresh=base.touches===0&&base.fill<0.01;
+  /* targets */
+  var mg=zMagnets(s,entry,R,C,vp,raw),tp1=null,tp1n="",tp2=null,tp2n="",blocked=null,i,dist;
+  for(i=0;i<mg.length;i++){dist=Math.abs(mg[i].p-entry);
+    if(dist>=0.3*risk&&dist<1.5*risk&&mg[i].kind==="zone"&&!blocked)blocked=mg[i];
+    if(dist>=1.5*risk){tp1=mg[i].p;tp1n=mg[i].n;break;}}
+  if(tp1==null||Math.abs(tp1-entry)>4*risk){tp1=entry+s*2*risk;tp1n="2R";}
+  for(i=0;i<mg.length;i++){dist=Math.abs(mg[i].p-entry);
+    if(dist>=Math.max(2.5*risk,Math.abs(tp1-entry)+0.8*risk)){tp2=mg[i].p;tp2n=mg[i].n;break;}}
+  if(tp2==null||Math.abs(tp2-entry)>8*risk){tp2=entry+s*Math.max(3.5*risk,Math.abs(tp1-entry)+1.2*risk);tp2n="projected";}
+  var rr1=Math.abs(tp1-entry)/risk,rr2=Math.abs(tp2-entry)/risk;
+  if(rr1<1.2)return null;
+  var against=bias===-s,aligned=bias===s;
+  var grade=(comps>=3&&(aligned||(bias===0&&pdOK)))?"A":(comps>=2&&!against)?"B":"C";
+  var caps=[];
+  if(against){grade="C";caps.push("Counter-trend: the "+C.bias+" structure points the other way");}
+  if(comps<2)caps.push("Only one of FVG / order block / volume level");
+  if(grade==="A"&&!pdOK){grade="B";caps.push(s>0?"Zone is in the expensive half (premium) of the "+C.bias+" range":"Zone is in the cheap half (discount) of the "+C.bias+" range");}
+  if(grade==="A"&&blocked){grade="B";caps.push("An opposing "+blocked.n+" sits between entry and target 1");}
+  if(grade==="A"&&base.touches>=2){grade="B";caps.push("Zone already tested "+base.touches+" times");}
+  var dAtr=Math.abs(s>0?ref-base.top:base.bottom-ref)/Am;
+  var score=3*comps+(aligned?2:bias===0?0.5:-2)+(pdOK?1:-1)+(fresh?1:0)+(C.zones.indexOf(base.tf)===0?1:0)+Math.min(rr1,4)*0.4-0.2*Math.min(dAtr,10)-(blocked?1:0);
+  var names=[];if(ob)names.push("Order block");if(fvg)names.push("FVG");if(vpOn)names.push(vpHits[0].n);
+  var tfs=[];cl.forEach(function(z){if(tfs.indexOf(z.tf)<0)tfs.push(z.tf);});
+  return{id:mode+"|"+s+"|"+base.kind+base.tf+"|"+base.t,mode:mode,side:s,sideTxt:s>0?"LONG":"SHORT",base:base,members:cl,ob:ob,fvg:fvg,vp:vpOn,vpHits:vpHits,comps:comps,
+    tf:base.tf,tfs:tfs,az:az,bottom:base.bottom,top:base.top,rb:rb,rt:rt,entry:entry,stop:stop,risk:risk,tp1:tp1,tp1n:tp1n,tp2:tp2,tp2n:tp2n,rr1:rr1,rr2:rr2,
+    grade:grade,caps:caps,blocked:blocked,pdOK:pdOK,aligned:aligned,against:against,fresh:fresh,score:score,title:names.join(" + ")+" · "+tfs.join("/")};
+}
+
 /* ===== Opportunity scanner: checklist and grade per mode and side ===== */
 var HIGHER={"1m":"5m","5m":"15m","15m":"1H","1H":"4H","4H":"1D","1D":"1W","1W":null};
-function scanSide(modeKey,side,st,ag){
-  var M=MODES[modeKey],a=S.A[M.anchor]||st.a,h=S.A[HIGHER[a.tf]],s=side==="LONG"?1:-1,it=[],fin=isFinite,want=s>0?"BULLISH":"BEARISH",opp=s>0?"BEARISH":"BULLISH",c=S.ctx||{};
-  function add(ok,yes,no){if(ok===null)return;it.push({ok:ok,txt:ok?yes:no});}
-  add(ag.dir===side,"Mode score favors "+side.toLowerCase(),"Mode score does not favor "+side.toLowerCase()+" ("+pct(ag.conf)+")");
-  add(a.trend===want,a.tf+" trend is "+want.toLowerCase(),a.tf+" trend is not "+want.toLowerCase()+" yet");
-  add(h?h.trend!==opp:null,h?h.tf+" does not oppose":"","Higher timeframe ("+(h?h.tf:"")+") is "+opp.toLowerCase());
-  if((modeKey==="SCALP"||modeKey==="DAY"))add(fin(c.vwap)?s*(st.price-c.vwap)>0:null,"Price on the "+(s>0?"upper":"lower")+" side of session VWAP","Price is "+(s>0?"below":"above")+" session VWAP");
-  add(fin(a.adx)?(a.adx>=20&&s*(a.pdi-a.mdi)>0):null,"ADX "+Math.round(a.adx)+" with DI pointing your way",fin(a.adx)&&a.adx<20?"ADX "+Math.round(a.adx)+": weak trend, wait for expansion":"DI points against "+side.toLowerCase());
-  add(fin(a.rsiV)?(s>0?a.rsiV<=72:a.rsiV>=28):null,"RSI "+Math.round(a.rsiV)+" is not exhausted","RSI "+Math.round(a.rsiV)+" is already "+(s>0?"overbought":"oversold"));
-  add(fin(a.hist)&&fin(a.prev)?(s*a.hist>0&&s*(a.hist-a.prev)>=0):null,"MACD momentum supports it","MACD momentum is not with "+side.toLowerCase());
-  add(fin(a.volRatio)?a.volRatio>=0.8:null,"Volume is normal or higher","Volume is thin (×"+(fin(a.volRatio)?a.volRatio.toFixed(1):"?")+" average)");
-  add(fin(a.e21)&&fin(a.atr)?s*(st.price-a.e21)<=1.2*a.atr:null,"Price is not stretched from EMA 21","Price is stretched from EMA 21: wait for a pullback");
-  if(modeKey==="SCALP"||modeKey==="DAY"){var rs=revCount(side);add(rs.have?rs.opp<2:null,"No 1m/5m reversal signs against it","1m/5m show "+rs.opp+" reversal signs against "+side.toLowerCase()+" ("+rs.oppTxt.slice(0,1).join("")+")");}
-  add(st.rr1>=1.5,"Target 1 gives R:R "+st.rr1.toFixed(1),"Target 1 only gives R:R "+st.rr1.toFixed(1));
-  var pass=it.filter(function(x){return x.ok;}).length,tot=it.length,r=tot?pass/tot:0,g=r>=0.8?"A":r>=0.6?"B":"C";
-  if(!it[0].ok&&h&&h.trend===opp)g="C";
-  return{grade:g,pass:pass,tot:tot,items:it,wait:it.filter(function(x){return!x.ok;}).map(function(x){return x.txt;})};
-}
 function revCount(side){
   var o={have:false,opp:0,pro:0,oppTxt:[],proTxt:[]};
   ["1m","5m"].forEach(function(tf){var a=S.A[tf];if(!a||!a.rev)return;o.have=true;
@@ -1594,74 +1924,14 @@ function revCard(ag){
     return'<div class="row" style="margin-top:8px"><b>'+tf+'</b>'+chip(a.trend,a.trend)+'</div>'+(l.length?'<ul class="chk">'+l.join("")+'</ul>':'<div class="bsub">No reversal signals</div>');}
   return'<div class="card" style="--c:'+col+'"><div class="row"><h2>Short-term reversal watch</h2><span class="lbl" style="color:'+col+'">1m + 5m</span></div><p class="msg" style="margin:4px 0 0"><b style="color:'+col+'">'+verdict+'.</b> '+tip+'</p>'+row("1m",a1)+row("5m",a5)+'</div>';
 }
-var GCOL={A:"var(--up)",B:"var(--warn)",C:"var(--dim)"};
-function gradeChip(g){return'<span class="gr" style="--c:'+GCOL[g.grade]+'">'+g.grade+' · '+g.pass+'/'+g.tot+'</span>';}
-function scanAll(){
-  var o=[];Object.keys(MODES).forEach(function(k){var p=pairFor(k);["LONG","SHORT"].forEach(function(sd){var st=sd==="LONG"?p.L:p.S;if(st&&st.entry!=null)o.push({mode:k,side:sd,st:st,g:scanSide(k,sd,st,p.ag)});});});
-  return o;
-}
-function scanCard(){
-  var all=scanAll();if(!all.length)return"";
-  var rank={A:3,B:2,C:1};all.sort(function(x,y){return rank[y.g.grade]*100+y.g.pass-rank[x.g.grade]*100-x.g.pass;});
-  var top=all.filter(function(x){return x.g.grade!=="C";}).slice(0,3),d=dec(S.sym);
-  var body=top.length?top.map(function(x){var col=x.side==="LONG"?"var(--up)":"var(--dn)";
-    return'<div class="srow" style="--c:'+col+'"><div class="row"><span>'+chip(x.side,x.side)+' <b>'+MODES[x.mode].label+'</b></span><span>'+gradeChip(x.g)+'</span></div><div class="kv num"><span><i>Entry</i> '+usd(x.st.entry,d)+'</span><span><i>SL</i> <b class="dn">'+usd(x.st.sl,d)+'</b></span><span><i>TP1</i> <b class="up">'+usd(x.st.tp1,d)+'</b></span></div>'+(x.g.wait.length?'<div class="bsub">Still missing: '+x.g.wait.slice(0,2).join(" · ")+'</div>':'<div class="bsub">All checks pass</div>')+'</div>';}).join("")
-    :'<p class="msg" style="margin:6px 0 0">No A or B setup in any mode right now. Best to wait. Check back when a new candle closes.</p>';
-  var c=S.ctx||{},bits=[];if(isFinite(c.vwap))bits.push("VWAP "+usd(c.vwap,d));if(isFinite(c.pdh))bits.push("PDH "+usd(c.pdh,d));if(isFinite(c.pdl))bits.push("PDL "+usd(c.pdl,d));
-  return'<div class="card"><div class="row" style="margin-bottom:2px"><h2>Best opportunities now</h2><span class="lbl">A = 80%+ of checks</span></div>'+body+(bits.length?'<div class="sub" style="margin-top:8px">'+bits.join(" · ")+'</div>':'')+'</div>';
-}
-function checkList(g){return'<ul class="chk">'+g.items.map(function(x){return'<li class="'+(x.ok?"ok":"no")+'">'+(x.ok?"✓ ":"✗ ")+x.txt+'</li>';}).join("")+'</ul>';}
-
-function pairFor(k){
-  var ag=aggregate(k,S.A);
-  return{ag:ag,L:buildSetup(k,S.A,ag,"LONG"),S:buildSetup(k,S.A,ag,"SHORT")};
-}
-function tagFor(side,fav){return fav==="ESPERAR"?'<span class="mut">optional</span>':(fav===side?'<span class="fav">FAVORED</span>':'<span class="mut">counter-trend</span>');}
-function sideRow(side,st,fav,d,gr){
-  var col=side==="LONG"?"var(--up)":"var(--dn)";
-  return'<div class="srow" style="--c:'+col+'"><div class="row"><span>'+chip(side,side)+' '+tagFor(side,fav)+'</span><span>'+(gr?gradeChip(gr)+' ':'')+'<span class="num mut">R:R '+st.rr1.toFixed(1)+'</span></span></div>'+
-    '<div class="kv num"><span><i>Entry</i> '+usd(st.entry,d)+'</span><span><i>SL</i> <b class="dn">'+usd(st.sl,d)+'</b></span><span><i>TP1</i> <b class="up">'+usd(st.tp1,d)+'</b></span></div></div>';
-}
-function sides(){
-  var p=pairFor(S.mode),d=dec(S.sym),fav=p.ag.dir;
-  if(!p.L||!p.S||p.L.entry==null||p.S.entry==null)return"";
-  return'<div class="card"><div class="row" style="margin-bottom:4px"><h2>Long vs short · '+MODES[S.mode].label+'</h2><span class="lbl">'+(fav==="ESPERAR"?"no clear edge":"favors "+fav.toLowerCase())+'</span></div>'+
-    sideRow("LONG",p.L,fav,d,scanSide(S.mode,"LONG",p.L,p.ag))+sideRow("SHORT",p.S,fav,d,scanSide(S.mode,"SHORT",p.S,p.ag))+'</div>';
-}
-function setupCard(side,st,fav,d,ag){
-  var gr=scanSide(S.mode,side,st,ag);
-  var col=side==="LONG"?"var(--up)":"var(--dn)";
-  var note=fav==="ESPERAR"?"No clear edge right now. Only take this if the trigger below happens.":(fav===side?"This is the side the indicators favor.":"Against the current bias. Higher risk: only with your own reason.");
-  return'<div class="card'+(fav===side?" hero":"")+'" style="--c:'+col+'"><div class="row"><div>'+chip(side,side+" setup")+' '+tagFor(side,fav)+'</div><span class="lbl">Anchor '+st.anchor+'</span></div>'+
-    '<p class="msg" style="margin:6px 0 0">'+note+'</p>'+banner(statusFor(S.mode,side,st,fav))+'<div class="row" style="margin-top:10px"><span class="lbl">Setup grade</span>'+gradeChip(gr)+'</div>'+checkList(gr)+setupCells(st)+'</div>';
-}
-function setups(){
-  var d=dec(S.sym),p=pairFor(S.mode),fav=p.ag.dir,html="";
-  lastPair=p;
-  if(!p.L||!p.S)return'<p class="msg">No setup available.</p>';
-  var col=fav==="LONG"?"var(--up)":fav==="SHORT"?"var(--dn)":"var(--warn)";
-  var why=fav==="LONG"?"Score is 58% or higher, so the page favors the long.":fav==="SHORT"?"Score is 42% or lower, so the page favors the short.":"Score is between 42% and 58%: no clear edge. Wait for price to close above "+usd(p.L.upTrigger!=null?p.L.upTrigger:(p.L.res[0]?p.L.res[0].p:p.L.price),d)+" (long) or lose "+usd(p.S.dnTrigger!=null?p.S.dnTrigger:(p.S.sup[0]?p.S.sup[0].p:p.S.price),d)+" (short).";
-  html+='<div class="card" style="--c:'+col+'"><div class="row"><div>'+chip(fav,dname(fav))+' <b style="margin-left:6px">'+MODES[S.mode].label+'</b></div><span class="num" style="color:'+col+'">'+pct(p.ag.conf)+'</span></div><p class="msg" style="margin:6px 0 0">'+why+' Both sides are shown below.</p></div>';
-  var order=fav==="SHORT"?["SHORT","LONG"]:["LONG","SHORT"];
-  order.forEach(function(sd){html+=setupCard(sd,sd==="LONG"?p.L:p.S,fav,d,p.ag);});
-  var others=Object.keys(MODES).filter(function(k){return k!==S.mode;}).map(function(k){
-    var ag=aggregate(k,S.A),c=ag.dir==="LONG"?"var(--up)":ag.dir==="SHORT"?"var(--dn)":"var(--warn)";
-    var pp=pairFor(k),gl=pp.L&&pp.L.entry!=null?scanSide(k,"LONG",pp.L,ag):null,gs=pp.S&&pp.S.entry!=null?scanSide(k,"SHORT",pp.S,ag):null;
-    return'<button class="mrow" data-mode="'+k+'"><span><b>'+MODES[k].label+'</b> <span class="mut">'+chip(ag.dir,dname(ag.dir))+' '+pct(ag.conf)+'</span></span><span class="num" style="font-size:11.5px">L '+(gl?gl.grade:"–")+' · S '+(gs?gs.grade:"–")+'</span></button>';
-  }).join("");
-  html+='<div class="card"><div class="lbl" style="margin-bottom:2px">Other modes</div>'+others+'</div>';
-  return html+'<p class="foot">Levels come from ATR, pivots and key levels. Grades are a checklist, not a guarantee. Always check the context before trading.</p>';
-}
-
 function footer(){
   var src=S.source==="live"?(S.feed==="alt"?"Live candles from Bitstamp "+S.sym+"/USDT, refreshed every 30 seconds. BloFin could not be reached from this connection"+(S.altWhy?" ("+S.altWhy+")":"")+", so prices can differ slightly from BloFin and the weekly candle is built from daily candles. The order book, tick-by-tick price, long EMA history need BloFin and are unavailable until it connects. The widget re-checks BloFin every 5 minutes.":"Live BloFin candles, refreshed every minute."):S.source==="snapshot"?"BloFin BTC-USDT candle snapshot from "+stamp(S.asOf)+(S.err?". Live connection unavailable ("+S.err+").":". Open the web version for live data."):"";
   if(S.source==="live"&&S.stale.length)src+=" Skipped due to stale BloFin data: "+S.stale.join(", ")+".";
-  return'<p class="foot" style="margin:14px 0 0">'+src+' Indicators: EMA 5/9 (1m, 5m, 1D, 1W), EMA 9/21/50/200, RSI 14, MACD 12-26-9, VOL, KDJ 9-3-3, ROC 12, Williams %R 14, CCI 20, MFI 14, OBV, StochRSI 14, Bollinger 20-2, ATR 14. Automated technical analysis; not financial advice.</p><p class="foot" style="margin:6px 0 0">Version 2026-11-20a · Structure tab · Book removed · trade signal + exit manager · waves removed · TRM card · auto-reconnect · Bitstamp backup feed</p>';
+  return'<p class="foot" style="margin:14px 0 0">'+src+' Indicators: EMA 5/9 (1m, 5m, 1D, 1W), EMA 9/21/50/200, RSI 14, MACD 12-26-9, VOL, KDJ 9-3-3, ROC 12, Williams %R 14, CCI 20, MFI 14, OBV, StochRSI 14, Bollinger 20-2, ATR 14. Automated technical analysis; not financial advice.</p><p class="foot" style="margin:6px 0 0">Version 2026-12-17a · FVG / OB / Volume Profile setups · trade signal + exit manager · waves removed · TRM card · auto-reconnect · Bitstamp backup feed</p>';
 }
 
 function render(){
   var ae=document.activeElement;if(ae&&ae.tagName==="INPUT"&&root.contains(ae))return;
-  touchRefs();
   var hasA=Object.keys(S.A).length>0,ag=hasA?aggregate(S.mode,S.A):null,st=hasA?buildSetup(S.mode,S.A,ag):null,body;
   if(!hasA)body=noData();
   else if(S.tab==="resumen")body=resumen(ag,st);
@@ -1675,10 +1945,10 @@ function render(){
 }
 
 root.addEventListener("click",function(e){
-  var t=e.target.closest("[data-sym],[data-mode],[data-tab],[data-itf],[data-ftf],[data-stf],[data-xtf],[data-rebase],[data-pos]");if(!t)return;
+  var t=e.target.closest("[data-sym],[data-mode],[data-tab],[data-itf],[data-ftf],[data-stf],[data-xtf],[data-pos],[data-plan]");if(!t)return;
   try{var ae=document.activeElement;if(ae&&ae.tagName==="INPUT")ae.blur();}catch(_){}
-  if(t.dataset.pos){if(t.dataset.pos==="open")posOpen();else posClose();render();return;}
-  if(t.dataset.rebase){delete REFS[t.dataset.rebase];saveRefs();render();return;}
+  if(t.dataset.pos){if(t.dataset.pos==="open")posOpen(t.dataset.plan);else posClose();render();return;}
+  if(t.dataset.plan){S.selPlan=t.dataset.plan;if(t.dataset.tab)S.tab=t.dataset.tab;render();return;}
   if(t.dataset.stf){S.stf=t.dataset.stf;render();return;}
   if(t.dataset.ftf){S.ftf=t.dataset.ftf;render();return;}
   if(t.dataset.xtf){S.xtf=t.dataset.xtf;render();return;}
@@ -1704,7 +1974,7 @@ setInterval(function(){
   busy=true;loadLive(S.sym).then(function(){busy=false;if(S.feed==="blofin"&&!S.sec)onLive(S.sym,null);else render();}).catch(function(){busy=false;});
 },10000);
 
-window.__MTF={getS:function(){return S;},structCalc:structCalc,stPlan:stPlan,stAll:stAll,stHtfVerdict:stHtfVerdict,trmCard:trmCard,TRM0:TRM0,loadTrm:loadTrm,emaStudy:emaStudy,emaEvents:emaEvents,emaSeries:emaSeries,emaAgg:emaAgg,loadEma:loadEma,EMA_TFS:EMA_TFS,zigzag:zigzag,fibAnalyze:fibAnalyze,fibConfluence:fibConfluence,revCount:revCount,scanSide:scanSide,scanAll:scanAll,pairFor:pairFor,adxCalc:adxCalc,squeezeInfo:squeezeInfo,buildCtx:buildCtx,REFS:REFS,statusFor:statusFor,touchRefs:touchRefs,kdj:kdjArr,roc:rocArr,wr:wrArr,cci:cciArr,mfi:mfiArr,obv:obvArr,stoch:stochRsiArr,sma:smaArr,S:S,analyze:analyze,aggregate:aggregate,buildSetup:buildSetup,parseSnap:parseSnap,emaArr:emaArr,rsiArr:rsiArr,macdCalc:macdCalc,atrArr:atrArr,bbLast:bbLast,sigCalc:sigCalc,sigCard:sigCard,posAdvance:posAdvance,trailStop:trailStop,POS:POS,TLOG:TLOG,posOpen:posOpen,posClose:posClose};
+window.__MTF={getS:function(){return S;},zBuild:zBuild,fvgScan:fvgScan,obScan:obScan,vpCalc:vpCalc,atrClosed:atrClosed,ZCFG:ZCFG,ZC:ZC,structCalc:structCalc,stPlan:stPlan,stAll:stAll,stHtfVerdict:stHtfVerdict,trmCard:trmCard,TRM0:TRM0,loadTrm:loadTrm,emaStudy:emaStudy,emaEvents:emaEvents,emaSeries:emaSeries,emaAgg:emaAgg,loadEma:loadEma,EMA_TFS:EMA_TFS,zigzag:zigzag,fibAnalyze:fibAnalyze,fibConfluence:fibConfluence,revCount:revCount,adxCalc:adxCalc,squeezeInfo:squeezeInfo,buildCtx:buildCtx,kdj:kdjArr,roc:rocArr,wr:wrArr,cci:cciArr,mfi:mfiArr,obv:obvArr,stoch:stochRsiArr,sma:smaArr,S:S,analyze:analyze,aggregate:aggregate,buildSetup:buildSetup,parseSnap:parseSnap,emaArr:emaArr,rsiArr:rsiArr,macdCalc:macdCalc,atrArr:atrArr,bbLast:bbLast,zLive:zLive,zVerdict:zVerdict,planLive:planLive,pickPlan:pickPlan,sigCard:sigCard,setups:setups,modesCard:modesCard,posCard:posCard,PLT:PLT,posAdvance:posAdvance,trailStop:trailStop,POS:POS,TLOG:TLOG,posOpen:posOpen,posClose:posClose};
 start("BTC");
 })();
 </script>
