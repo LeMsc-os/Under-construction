@@ -401,7 +401,7 @@ function buildSetup(modeKey,A,ag,force){
 }
 
 /* ===== Formatting ===== */
-function dec(sym){return sym==="BTC"?1:sym==="ETH"?2:3;}
+function dec(sym){return sym==="BTC"?1:2;}
 function usd(n,d){return(n==null||!isFinite(n))?"—":"$"+n.toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});}
 function fmtN(p,ref){return p.toLocaleString("en-US",{maximumFractionDigits:ref>1000?0:ref>100?1:2});}
 function pct(x){return Math.round(x)+"%";}
@@ -1181,7 +1181,7 @@ function trigState(res,p){
   return{touched:true,st:st,last:last,ev:ev,evT:ev?barOpenT(C.trig,ev.i,n)+BARMS[C.trig]:0,stopped:stopped,ran:ran};
 }
 function planLive(res,p){
-  var C=res.cfg,pr=S.price,s=p.side,az=p.az,buf=0.1*az,L=PLT[p.id]||(PLT[p.id]={});
+  var C=res.cfg,pr=S.price,s=p.side,az=p.az,buf=0.1*az,L=PLT[S.sym+p.id]||(PLT[S.sym+p.id]={});
   var o={st:"WATCH",dist:0,tr:null,lvl:null};
   if(!(pr>0)){o.st="OFF";return o;}
   var X=res.R[C.trig]&&res.R[C.trig].X;if(X){var q=s>0?X.aH:X.aL;if(q)o.lvl=q.p;}
@@ -1399,7 +1399,7 @@ function zMapSVG(Z,selId){
       '<rect x="'+(x(i)-bw/2).toFixed(1)+'" y="'+y(Math.max(d.o[i],d.c[i])).toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+Math.max(1,Math.abs(y(d.o[i])-y(d.c[i]))).toFixed(1)+'" fill="'+col2+'"/>';
   }
   var labs=[];
-  function hl(v,col,txt,dash,bold){if(!(v>=lo&&v<=hi))return;s+='<line x1="'+pl+'" x2="'+(W-pr)+'" y1="'+y(v).toFixed(1)+'" y2="'+y(v).toFixed(1)+'" stroke="'+col+'" stroke-width="'+(bold?1.3:1)+'"'+(dash?' stroke-dasharray="4 3"':'')+' opacity=".9"/>';labs.push({y:y(v),t:txt+" "+fmtN(v,S.price),col:col,bold:bold});}
+  function hl(v,col,txt,dash,bold){if(!(v>=lo&&v<=hi))return;s+='<line x1="'+pl+'" x2="'+(W-pr)+'" y1="'+y(v).toFixed(1)+'" y2="'+y(v).toFixed(1)+'" stroke="'+col+'" stroke-width="'+(bold?1.3:1)+'"'+(dash?' stroke-dasharray="4 3"':'')+' opacity=".9"/>';labs.push({y:y(v),t:txt+" "+v.toLocaleString("en-US",{maximumFractionDigits:S.price>1000?0:2}),col:col,bold:bold});}
   if(vp){hl(vp.poc,"var(--warn)","POC",false);hl(vp.vah,"var(--mut)","VAH",true);hl(vp.val,"var(--mut)","VAL",true);}
   if(sel){hl(sel.p.entry,"var(--fg)","ENT",true,1);hl(sel.p.stop,"var(--dn)","SL",true,1);hl(sel.p.tp1,"var(--up)","TP1",true,1);hl(sel.p.tp2,"var(--up)","TP2",true,0);}
   hl(S.price,"var(--acc)","",false,1);
@@ -1977,7 +1977,7 @@ function revCard(ag){
 function footer(){
   var src=S.source==="live"?(S.feed==="alt"?"Live candles from Bitstamp "+S.sym+"/USDT, refreshed every 30 seconds. BloFin could not be reached from this connection"+(S.altWhy?" ("+S.altWhy+")":"")+", so prices can differ slightly from BloFin and the weekly candle is built from daily candles. The order book, tick-by-tick price, long EMA history need BloFin and are unavailable until it connects. The widget re-checks BloFin every 5 minutes.":"Live BloFin candles, refreshed every minute."):S.source==="snapshot"?"BloFin BTC-USDT candle snapshot from "+stamp(S.asOf)+(S.err?". Live connection unavailable ("+S.err+").":". Open the web version for live data."):"";
   if(S.source==="live"&&S.stale.length)src+=" Skipped due to stale BloFin data: "+S.stale.join(", ")+".";
-  return'<p class="foot" style="margin:14px 0 0">'+src+' Indicators: EMA 5/9 (1m, 5m, 1D, 1W), EMA 9/21/50/200, RSI 14, MACD 12-26-9, VOL, KDJ 9-3-3, ROC 12, Williams %R 14, CCI 20, MFI 14, OBV, StochRSI 14, Bollinger 20-2, ATR 14. Automated technical analysis; not financial advice.</p><p class="foot" style="margin:6px 0 0">Version 2026-12-18a · FVG / OB / Volume Profile setups · entry status · trade signal + exit manager · waves removed · TRM card · auto-reconnect · Bitstamp backup feed</p>';
+  return'<p class="foot" style="margin:14px 0 0">'+src+' Indicators: EMA 5/9 (1m, 5m, 1D, 1W), EMA 9/21/50/200, RSI 14, MACD 12-26-9, VOL, KDJ 9-3-3, ROC 12, Williams %R 14, CCI 20, MFI 14, OBV, StochRSI 14, Bollinger 20-2, ATR 14. Automated technical analysis; not financial advice.</p><p class="foot" style="margin:6px 0 0">Version 2026-12-20a · FVG / OB / Volume Profile setups · BTC ETH SOL · trade signal + exit manager · waves removed · TRM card · auto-reconnect · Bitstamp backup feed</p>';
 }
 
 function render(){
