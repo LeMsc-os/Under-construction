@@ -47,8 +47,9 @@
   .modes{display:flex;margin-top:12px}
   .modes .seggrp{width:100%}
   .modes .seg{flex:1;padding-inline:4px}
-  .tabs{display:flex;gap:2px;margin-top:10px;border-bottom:1px solid var(--line)}
-  .tab{flex:1;border:0;background:transparent;color:var(--mut);font-weight:600;font-size:11.5px;padding:11px 0;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;min-height:40px}
+  .tabs{display:flex;gap:2px;margin-top:10px;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+  .tabs::-webkit-scrollbar{display:none}
+  .tab{flex:1 0 auto;white-space:nowrap;padding-left:9px;padding-right:9px;border:0;background:transparent;color:var(--mut);font-weight:600;font-size:11.5px;padding-top:11px;padding-bottom:11px;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;min-height:40px}
   .tab.on{color:var(--acc);border-bottom-color:var(--acc)}
 
   .panel{margin-top:14px;display:flex;flex-direction:column;gap:14px}
@@ -651,7 +652,7 @@ function head(ag){
     '<div class="hrow"><div><div class="price">'+usd(S.price,d)+'</div><div class="pair">'+S.sym+'/USDT · BloFin</div></div></div></div>';
 }
 function tabsHTML(){
-  var T=[["resumen","Summary"],["analysis","Analysis"],["setups","Setups"],["swing","1H·4H"],["bt","Backtest"],["struct","Struct."],["fib","Fib"],["ema","EMAs"]];
+  var T=[["resumen","Summary"],["analysis","Analysis"],["setups","Setups"],["swing","1H·4H"],["bt","Backtest"],["uc","Under construction"],["struct","Struct."],["fib","Fib"],["ema","EMAs"]];
   return'<div class="tabs">'+T.map(function(t){return'<button class="tab'+(S.tab===t[0]?" on":"")+'" data-tab="'+t[0]+'">'+t[1]+'</button>';}).join("")+'</div>';
 }
 
@@ -2273,6 +2274,298 @@ function btTab(){
   return h;
 }
 
+
+/* ===== Under construction: liquidity sweep + change of character, BACKTEST ONLY (no live signals, no alerts, nothing here touches the other tabs) ===== */
+var UC_VER="2026-12-30d",UC_EPS=0.0003,UC_BUF=0.001,UC_WAIT=8;
+var UC_RES=["SL","TP2","TO","OPEN"],UC_GRS="DWAS";
+var UC_GN={D:"Previous day high/low",W:"Previous week high/low",A:"Asia range (00-07 UTC)",S:"12-hour swing high/low"};
+var UC={days:28,back:0,busy:false,cancel:false,pct:0,txt:"",err:"",res:null,pool:{},poolN:0,runs:[],meta:null,
+  f:{mode:"rev",dir:-1,tf:"15m",lv:{D:1,W:0,A:1,S:0},ema:1,pd:1,ses:1,wk:1}};
+function ucPack(t){return[t.mo==="rev"?0:1,t.side<0?0:1,t.key==="M5"?1:0,UC_GRS.indexOf(t.gr),t.ls==="H"?0:1,t.tf,t.tx,Math.round(t.r*1000),Math.round(t.g*1000),Math.round(t.c*1000),Math.round(t.u*100),Math.round(t.rp*1000),UC_RES.indexOf(t.res),t.w1,t.w4,t.pd,t.ses,t.we,Math.round(t.ex*100),t.amb];}
+function ucUnpack(a,m){var rs=UC_RES[a[12]];return{mo:a[0]?"con":"rev",side:a[1]?1:-1,key:a[2]?"M5":"M15",gr:UC_GRS.charAt(a[3]),ls:a[4]?"L":"H",tf:a[5],tc:a[5],tx:a[6],r:a[7]/1000,g:a[8]/1000,c:a[9]/1000,u:a[10]/100,rp:a[11]/1000,res:rs,t2:rs==="TP2"?1:0,t1:rs==="TP2"?1:0,w1:a[13],w4:a[14],pd:a[15],ses:a[16],we:a[17],ex:a[18]/100,amb:a[19],sp:m.tp,lv:m.lev,sn:m.sn,et:"Market",grade:"A",kind:a[0]?"Continuation":"Reversal"};}
+function ucPK(t){return[t.mo,t.side,t.key,t.gr,t.ls,t.tf].join("|");}
+function ucPoolAdd(list){var k,n=0;list.forEach(function(t){k=ucPK(t);if(!UC.pool[k]){UC.pool[k]=t;n++;}});UC.poolN+=n;}
+function ucPoolList(){return Object.keys(UC.pool).map(function(k){return UC.pool[k];});}
+function ucSave(){
+  try{LS.set("mtf.uc.f",JSON.stringify(UC.f));}catch(e){}
+}
+function ucSaveRes(){
+  try{
+    var R=UC.res;
+    if(R)LS.set("mtf.uc.res",JSON.stringify({ver:UC_VER,m:R.m,from:R.from,to:R.to,days:R.days,src:R.src,at:R.at,ev:R.ev,skW:R.skW,t:R.trades.map(ucPack)}));
+    LS.set("mtf.uc.runs",JSON.stringify(UC.runs));
+    var pl=ucPoolList();
+    if(pl.length<=15000&&UC.meta)LS.set("mtf.uc.pool",JSON.stringify({ver:UC_VER,m:UC.meta,t:pl.map(ucPack)}));
+  }catch(e){}
+}
+(function(){
+  try{var j=JSON.parse(LS.get("mtf.uc.f","null"));if(j&&j.lv&&j.mode)UC.f=j;}catch(e){}
+  try{var r=JSON.parse(LS.get("mtf.uc.res","null"));if(r&&r.ver===UC_VER&&r.t){UC.res={trades:r.t.map(function(a){return ucUnpack(a,r.m);}),m:r.m,from:r.from,to:r.to,days:r.days,src:r.src,at:r.at,ev:r.ev,skW:r.skW};}}catch(e){}
+  try{var rr=JSON.parse(LS.get("mtf.uc.runs","[]"));if(rr&&rr.length)UC.runs=rr;}catch(e){}
+  try{var pj=JSON.parse(LS.get("mtf.uc.pool","null"));if(pj&&pj.ver===UC_VER&&pj.t){UC.meta=pj.m;pj.t.forEach(function(a){var t=ucUnpack(a,pj.m);UC.pool[ucPK(t)]=t;});UC.poolN=pj.t.length;}}catch(e){}
+})();
+
+/* --- history: 5m (the simulation clock), 15m, 1H and 4H, from BloFin first and Bitstamp if BloFin cannot be reached --- */
+function ucNeed(days,back){var d=days+(back||0)+17;return{"5m":Math.ceil(d*288)+10,"15m":Math.ceil(d*96)+10,"1H":Math.ceil(d*24)+10,"4H":Math.ceil(d*6)+10};}
+function ucLoad(days,back,prog){
+  var need=ucNeed(days,back),H={},src="BloFin",alt=false,tfs=["5m","15m","1H","4H"];
+  return tfs.reduce(function(p,tf,idx){
+    return p.then(function(){
+      if(UC.cancel)throw new Error("stopped");
+      function pr(f){prog((idx+f)/tfs.length,"Downloading "+tf+" candles");}
+      var first=alt?btPagesBitstamp(tf,need[tf],pr):btPagesBlofin(tf,need[tf],pr);
+      return first.catch(function(e){
+        if(alt||idx>0)throw e;
+        alt=true;src="Bitstamp";return btPagesBitstamp(tf,need[tf],pr);
+      }).then(function(X){H[tf]=X;});
+    });
+  },Promise.resolve()).then(function(){return{H:H,src:src};});
+}
+
+/* --- levels known at any moment: previous day, previous week, last finished Asia range (all UTC) --- */
+function ucMaps(H){
+  var X=H["1H"],D={},W={},A={},i,di,hr,ws,t;
+  function add(M,k,h,l){var o=M[k];if(!o)M[k]={h:h,l:l,n:1};else{if(h>o.h)o.h=h;if(l<o.l)o.l=l;o.n++;}}
+  for(i=0;i<X.t.length;i++){
+    t=X.t[i];di=Math.floor(t/864e5);hr=(t-di*864e5)/36e5;ws=di-((di+3)%7);
+    add(D,di,X.h[i],X.l[i]);add(W,ws,X.h[i],X.l[i]);if(hr<7)add(A,di,X.h[i],X.l[i]);
+  }
+  return{D:D,W:W,A:A};
+}
+function ucLC(Y,ms,T){var lo=0,hi=Y.t.length-1,r=-1,m;while(lo<=hi){m=(lo+hi)>>1;if(Y.t[m]+ms<=T){r=m;lo=m+1;}else hi=m-1;}return r;}
+function ucFirst(Y,T){var lo=0,hi=Y.t.length-1,r=Y.t.length,m;while(lo<=hi){m=(lo+hi)>>1;if(Y.t[m]>=T){r=m;hi=m-1;}else lo=m+1;}return r;}
+
+/* --- one trade, walked forward on the 5m candles. Market entry at the close of the confirming candle. If a candle touches both stop and target the stop is taken (worst case). --- */
+function ucSim(B5,Tc,side,px,stopPx,tp,holdBars){
+  var e0=ucFirst(B5,Tc),n=B5.t.length;if(e0>=n)return null;
+  var entry=px*(1+side*BT_SLIP),risk=Math.abs(entry-stopPx),tpPx=entry*(1+side*tp/100),k,h,l,stopHit,tpHit,res="",xp=0,fee=FEE.tk*entry,tx=0,amb=0,last=Math.min(n-1,e0+holdBars-1);
+  if(!(risk>0))return null;
+  for(k=e0;k<=last;k++){
+    h=B5.h[k];l=B5.l[k];
+    stopHit=side>0?l<=stopPx:h>=stopPx;tpHit=side>0?h>=tpPx:l<=tpPx;
+    if(stopHit){res="SL";xp=stopPx*(1-side*BT_SLIP);fee+=FEE.tk*xp;amb=tpHit?1:0;tx=B5.t[k]+3e5;break;}
+    if(tpHit){res="TP2";xp=tpPx;fee+=FEE.mk*xp;tx=B5.t[k]+3e5;break;}
+  }
+  if(!res){
+    xp=B5.c[last]*(1-side*BT_SLIP);fee+=FEE.tk*xp;tx=B5.t[last]+3e5;
+    res=(last-e0+1>=holdBars)?"TO":"OPEN";
+  }
+  var real=side*(xp-entry);
+  return{entry:entry,risk:risk,res:res,tx:tx,amb:amb,u:(real-fee)/entry*swNot(),r:(real-fee)/risk,g:real/risk,c:fee/risk,rp:risk/entry*100,t2:res==="TP2"?1:0};
+}
+
+/* --- scan one signal timeframe: find every sweep, then every change of character that follows it --- */
+function ucScan(H,tfn,start,end,M,out){
+  var X=H[tfn],ms=BARMS[tfn],n=X.t.length,B5=H["5m"],key=tfn==="5m"?"M5":"M15",tp=SW.tp,fl=swScalpFloor(),cap=swMaxStop(),LB=Math.round(12*36e5/ms),
+      swL=new Array(n),swH=new Array(n),cL=null,cH=null,done={},seen={},b,j,di,hr,ws,p,pd,pw,as,lv,i,v,k,cmb,c,ref,Tc,hi,lo,SX,stopPx,dist,sim,ex,j1,j4,px,mid,dayHi,dayLo,dd,q,hh,hold=Math.round(BT_HOLD[key]/5);
+  for(b=0;b<n;b++){
+    j=b-2;
+    if(j>=2){
+      if(X.l[j]<X.l[j-1]&&X.l[j]<X.l[j-2]&&X.l[j]<X.l[j+1]&&X.l[j]<X.l[j+2])cL=X.l[j];
+      if(X.h[j]>X.h[j-1]&&X.h[j]>X.h[j-2]&&X.h[j]>X.h[j+1]&&X.h[j]>X.h[j+2])cH=X.h[j];
+    }
+    swL[b]=cL;swH[b]=cH;
+  }
+  var eH=null,eL=null;
+  function upH(r){if(r&&(!eH||r.v>eH.v))eH=r;}
+  function upL(r){if(r&&(!eL||r.v<eL.v))eL=r;}
+  function chk(ar,g,v,isH,b){
+    var kk=g+(isH?"H":"L")+v,hit=isH?X.h[b]>v*(1+UC_EPS):X.l[b]<v*(1-UC_EPS);
+    if(!hit||done[kk])return null;
+    done[kk]=1;
+    return(isH?X.c[b]<v:X.c[b]>v)?{v:v,g:g}:null;
+  }
+  for(b=0;b<n;b++){
+    di=Math.floor(X.t[b]/864e5);hr=(X.t[b]-di*864e5)/36e5;ws=di-((di+3)%7);
+    p=M.maps.D[di-1];pw=M.maps.W[ws-7];as=M.maps.A[hr>=7?di:di-1];
+    eH=null;eL=null;
+    if(p&&p.n>=23){upH(chk(0,"D",p.h,true,b));upL(chk(0,"D",p.l,false,b));}
+    if(pw&&pw.n>=150){upH(chk(0,"W",pw.h,true,b));upL(chk(0,"W",pw.l,false,b));}
+    if(as&&as.n>=6){upH(chk(0,"A",as.h,true,b));upL(chk(0,"A",as.l,false,b));}
+    if(b>=LB+3){
+      hi=-1;lo=1e18;
+      for(i=b-LB;i<=b-3;i++){if(X.h[i]>hi)hi=X.h[i];if(X.l[i]<lo)lo=X.l[i];}
+      if(X.h[b-1]<=hi&&X.h[b-2]<=hi&&X.h[b]>hi*(1+UC_EPS)&&X.c[b]<hi)upH({v:hi,g:"S"});
+      if(X.l[b-1]>=lo&&X.l[b-2]>=lo&&X.l[b]<lo*(1-UC_EPS)&&X.c[b]>lo)upL({v:lo,g:"S"});
+    }
+    if(!eH&&!eL)continue;
+    [[eH,"H"],[eL,"L"]].forEach(function(E){
+      var ev=E[0],ls=E[1];if(!ev)return;
+      if(X.t[b]+ms>=start&&X.t[b]+ms<=end)M.ev[key]++;
+      cmb=ls==="H"?[["rev",-1],["con",1]]:[["rev",1],["con",-1]];
+      cmb.forEach(function(cb){
+        var mo=cb[0],side=cb[1];
+        ref=side<0?swL[b]:swH[b];if(ref==null)return;
+        for(c=b;c<=b+UC_WAIT&&c<n;c++){if(side<0?X.c[c]<ref:X.c[c]>ref)break;}
+        if(c>b+UC_WAIT||c>=n)return;
+        Tc=X.t[c]+ms;if(Tc<start||Tc>end)return;
+        q=mo+side+"|"+c;if(seen[q])return;seen[q]=1;
+        px=X.c[c];
+        SX=side<0?-1:1e18;for(i=b;i<=c;i++){if(side<0){if(X.h[i]>SX)SX=X.h[i];}else{if(X.l[i]<SX)SX=X.l[i];}}
+        stopPx=side<0?SX*(1+UC_BUF):SX*(1-UC_BUF);
+        dist=Math.abs(stopPx/px-1)*100;
+        if(dist>cap){M.skW++;return;}
+        if(dist<fl)stopPx=px*(1-side*fl/100);
+        sim=ucSim(B5,Tc,side,px,stopPx,tp,hold);if(!sim)return;
+        j1=ucLC(H["1H"],36e5,Tc);j4=ucLC(H["4H"],144e5,Tc);
+        if(j1<0||j4<0||!isFinite(M.E1[j1])||!isFinite(M.E4[j4]))return;
+        ex=Math.abs(px-M.E1[j1])/M.E1[j1]*100;
+        dd=Math.floor((Tc-1)/864e5);dayHi=-1;dayLo=1e18;
+        for(i=c;i>=0&&X.t[i]>=dd*864e5;i--){if(X.h[i]>dayHi)dayHi=X.h[i];if(X.l[i]<dayLo)dayLo=X.l[i];}
+        pd=M.maps.D[dd-1];if(pd&&pd.n>=23){if(pd.h>dayHi)dayHi=pd.h;if(pd.l<dayLo)dayLo=pd.l;}
+        mid=(dayHi+dayLo)/2;
+        hh=(Tc-Math.floor(Tc/864e5)*864e5)/36e5;
+        out.push({mo:mo,side:side,key:key,gr:ev.g,ls:ls,tf:Tc,tc:Tc,tx:sim.tx,r:sim.r,g:sim.g,c:sim.c,u:sim.u,rp:sim.rp,res:sim.res,t2:sim.t2,t1:sim.t2,
+          w1:(side<0?px<M.E1[j1]:px>M.E1[j1])?1:0,w4:(side<0?px<M.E4[j4]:px>M.E4[j4])?1:0,pd:(side<0?px>mid:px<mid)?1:0,
+          ses:(hh>=21||hh<7)?0:hh<13?1:2,we:((Math.floor(Tc/864e5)+4)%7===0||(Math.floor(Tc/864e5)+4)%7===6)?1:0,ex:ex,amb:sim.amb,
+          sp:tp,lv:SW.lev,sn:swNot(),et:"Market",grade:"A",kind:mo==="rev"?"Reversal":"Continuation"});
+      });
+    });
+  }
+}
+function ucRun(H,days,back,src){
+  var B5=H["5m"],last=B5.t[B5.t.length-1]+3e5,end=last-(back||0)*864e5,start=end-days*864e5;
+  if(B5.t.length<500||B5.t[0]>start-10*864e5)throw new Error("only "+Math.round((last-B5.t[0])/864e5)+" days of history came back, not enough for this period");
+  var M={maps:ucMaps(H),E1:emaArr(H["1H"].c,50),E4:emaArr(H["4H"].c,50),ev:{M5:0,M15:0},skW:0},out=[];
+  ucScan(H,"15m",start,end,M,out);ucScan(H,"5m",start,end,M,out);
+  return{trades:out,m:{tp:SW.tp,lev:SW.lev,sn:swNot(),fl:swScalpFloor(),cap:swMaxStop()},from:start,to:end,days:days,src:src,at:Date.now(),ev:M.ev,skW:M.skW};
+}
+function ucStart(){
+  if(UC.busy)return;
+  UC.busy=true;UC.cancel=false;UC.err="";UC.pct=0;UC.txt="Starting";render();
+  function prog(f,t){UC.pct=f;UC.txt=t;ucPaint();}
+  ucLoad(UC.days,UC.back,function(f,t){prog(f*0.85,t);}).then(function(r){
+    prog(0.9,"Scanning for sweeps and changes of character");
+    return new Promise(function(ok,no){setTimeout(function(){try{ok(ucRun(r.H,UC.days,UC.back,r.src));}catch(e){no(e);}},30);});
+  }).then(function(res){
+    UC.res=res;
+    var m=res.m;
+    if(UC.meta&&(UC.meta.tp!==m.tp||UC.meta.lev!==m.lev||UC.meta.sn!==m.sn)){UC.pool={};UC.poolN=0;UC.runs=[];}
+    UC.meta=m;ucPoolAdd(res.trades);
+    UC.runs=[{from:res.from,to:res.to,days:res.days,n:res.trades.length}].concat(UC.runs.filter(function(q){return q.from!==res.from||q.to!==res.to;})).slice(0,8);
+    ucSaveRes();
+    UC.busy=false;render();
+  }).catch(function(e){
+    UC.busy=false;UC.err=(e&&e.message==="stopped")?"Stopped.":("The backtest could not finish: "+((e&&e.message)||"unknown error")+".");render();
+  });
+}
+function ucPaint(){
+  var b=document.getElementById("ucbar"),t=document.getElementById("uctxt"),p=document.getElementById("ucpct");
+  if(b)b.style.width=Math.max(2,Math.round(UC.pct*100))+"%";
+  if(t)t.textContent=UC.txt;
+  if(p)p.textContent=Math.round(UC.pct*100)+"%";
+}
+function ucClick(a){
+  var f=UC.f,m;
+  if(a==="run"){ucStart();return;}
+  if(a==="stop"){UC.cancel=true;return;}
+  if(a==="clear"){UC.pool={};UC.poolN=0;UC.runs=[];UC.res=null;UC.meta=null;try{LS.set("mtf.uc.res","null");LS.set("mtf.uc.runs","[]");LS.set("mtf.uc.pool","null");}catch(e){}render();return;}
+  m=/^days:(\d+)$/.exec(a);if(m&&!UC.busy){UC.days=+m[1];render();return;}
+  m=/^back:(\d+)$/.exec(a);if(m&&!UC.busy){UC.back=+m[1];render();return;}
+  m=/^m:(rev|con)$/.exec(a);if(m){f.mode=m[1];ucSave();render();return;}
+  m=/^d:(-?\d)$/.exec(a);if(m){f.dir=+m[1];ucSave();render();return;}
+  m=/^t:(5m|15m)$/.exec(a);if(m){f.tf=m[1];ucSave();render();return;}
+  m=/^l:([DWAS])$/.exec(a);if(m){f.lv[m[1]]=f.lv[m[1]]?0:1;ucSave();render();return;}
+  m=/^f:(ema|pd|ses|wk)$/.exec(a);if(m){f[m[1]]=f[m[1]]?0:1;ucSave();render();}
+}
+
+/* --- selecting and filtering the saved trades (nothing is re-run when a button is pressed) --- */
+function ucSel(L,f,o){
+  var mode=o&&o.mode||f.mode,dir=o&&o.dir!==undefined?o.dir:f.dir,key=((o&&o.tf)||f.tf)==="5m"?"M5":"M15";
+  return L.filter(function(t){return t.mo===mode&&(!dir||t.side===dir)&&t.key===key&&f.lv[t.gr];});
+}
+function ucFil(L,f,m,a){
+  function on(k){return m==="none"?false:m==="only"?a===k:m==="except"?(k!==a&&!!f[k]):!!f[k];}
+  return L.filter(function(t){return(!on("ema")||(t.w1&&t.w4))&&(!on("pd")||t.pd)&&(!on("ses")||t.ses===0)&&(!on("wk")||!t.we);});
+}
+function ucBtn(lab,act,on){return'<button class="btn'+(on?" on":"")+'" style="min-height:34px;padding:4px 11px'+(on?";border-color:var(--acc);color:var(--acc)":"")+'" data-uc="'+act+'">'+lab+'</button>';}
+function ucRow(label){return'<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px"><span class="lbl" style="min-width:62px">'+label+'</span>';}
+function ucCfgTxt(f){
+  var d=f.dir<0?"shorts":f.dir>0?"longs":"longs and shorts",lv=Object.keys(UC_GN).filter(function(k){return f.lv[k];}).map(function(k){return UC_GN[k].toLowerCase();}).join(", ")||"no levels";
+  var fl=[];if(f.ema)fl.push("with the 1H and 4H EMA 50");if(f.pd)fl.push("sell in premium / buy in discount");if(f.ses)fl.push("21:00-07:00 UTC only");if(f.wk)fl.push("no weekends");
+  return(f.mode==="rev"?"Reversal":"Continuation")+" "+d+" on the "+f.tf+", levels: "+lv+(fl.length?"; filters: "+fl.join(", "):"; no extra filters");
+}
+function ucVerdict(S0){
+  if(S0.n<30)return"Only "+S0.n+" trades: that is too few to say anything. Run more or longer periods and the combined result below will grow.";
+  if(S0.avg-1.96*S0.se>0)return"Positive beyond the statistical noise in this sample. That is a reason to test it on a period you have never used, not a reason to trade it: these rules were picked after looking at earlier backtests.";
+  if(S0.avg+1.96*S0.se<0)return"Negative beyond the statistical noise: in this sample this version loses money after costs.";
+  return"Inside the statistical noise: the sample neither proves nor rules out an edge (the average could be anywhere from "+btFmtR(S0.avg-1.96*S0.se)+" to "+btFmtR(S0.avg+1.96*S0.se)+" per trade).";
+}
+function ucHero(L,title,sub){
+  var S0=btStat(L);if(!S0.n)return'<div class="card"><h2>'+title+'</h2><div class="sub">No trades match these settings in this period. Try more levels, fewer filters or a longer history.</div></div>';
+  return'<div class="card hero" style="--c:'+btCol(S0)+'"><div class="row"><h2>'+title+'</h2><span class="lbl">'+sub+'</span></div>'+
+    '<div class="quad">'+cell("Trades",S0.n,S0.op?S0.op+" still open":"")+cell("Average",btFmtU(S0.avgU,1),btFmtR(S0.avg)+" per trade, after costs",btCol(S0))+cell("Total",btFmtU(S0.sumU),"worst drop "+swD(S0.ddU),btCol(S0))+cell("Hit the target",Math.round(100*S0.t2/S0.n)+"%","profit factor "+(S0.pf>=99?"∞":S0.pf.toFixed(2)))+'</div>'+
+    '<div class="sub" style="font-size:12px;margin-top:6px">Before costs the average trade made <b>'+btFmtR(S0.avgG)+'</b>; fees and slippage took <b>'+btFmtR(-S0.avgC)+'</b>. Average stop '+S0.avgRp.toFixed(2)+'% of price, target '+SW.tp+'%.</div>'+
+    '<p class="msg" style="margin:8px 0 6px;font-size:12.5px">'+ucVerdict(S0)+'</p>'+btCurve(L)+'<div class="sub" style="font-size:11px">Running total in R (1R = entry to stop). Trades are counted independently here; the account card below takes them one at a time.</div></div>';
+}
+function ucTab(){
+  var f=UC.f,R=UC.res,h='<div class="card" style="border-color:var(--warn)"><div class="row"><h2>Under construction</h2><span class="lbl">backtest only</span></div>'+
+    '<div class="sub" style="margin:4px 0 6px;font-size:12px">An experiment built from the three PDFs (liquidity sweeps, change of character, premium and discount). <b>It produces no signals and no alerts, and nothing in the other tabs depends on it.</b> It only replays history. The PDFs claim a sweep of a liquidity level reverses price; independent tests I found say it is about a coin flip, and one says price continues instead. So both are tested here, side by side.</div>'+
+    '<div class="sub" style="font-size:12px"><b>Sweep</b>: a candle pokes through a level and closes back inside. <b>Change of character</b> (CHoCH): within '+UC_WAIT+' candles a close beyond the last confirmed swing point in the trade direction. The trade enters at that close with a market order. <b>Reversal</b> trades against the wick; <b>Continuation</b> trades the way the wick pointed. Stop = beyond the highest high (shorts) or lowest low (longs) from the sweep to the entry, widened to at least '+swScalpFloor().toFixed(1)+'% and skipped if it would be wider than '+swMaxStop().toFixed(1)+'%. Target '+SW.tp+'%. Sized as '+swD(SW.cap)+' at '+SW.lev+'x like the other tabs.</div></div>';
+  h+='<div class="card"><div class="row"><h2>Run</h2><span class="lbl">BTC/USDT</span></div>';
+  if(UC.busy){
+    h+='<div class="opbar big"><div class="pt"><i id="ucbar" style="width:'+Math.max(2,Math.round(UC.pct*100))+'%;background:var(--acc)"></i></div><span class="pp" id="ucpct">'+Math.round(UC.pct*100)+'%</span></div><div class="sub" id="uctxt" style="margin:2px 0 8px">'+UC.txt+'</div><button class="btn" data-uc="stop">Stop</button>';
+  }else{
+    h+='<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span class="lbl" style="min-width:62px">History</span>'+[28,56,84].map(function(d){return ucBtn(d+" days","days:"+d,UC.days===d);}).join("")+
+      '<button class="btn" style="margin-left:auto;background:var(--acc);color:#000;border-color:var(--acc)" data-uc="run">'+(R?"Run again":"Run backtest")+'</button></div>'+
+      ucRow("Ending")+[[0,"now"],[28,"4 weeks ago"],[56,"8 weeks ago"],[84,"12 weeks ago"],[112,"16 weeks ago"]].map(function(b){return ucBtn(b[1],"back:"+b[0],UC.back===b[0]);}).join("")+'</div>'+
+      (UC.runs.length?'<div style="margin-top:6px"><button class="btn" style="min-height:30px;padding:2px 10px;font-size:11.5px" data-uc="clear">Clear saved results</button></div>':'')+
+      '<div class="sub" style="margin-top:6px;font-size:11.5px">Each run is saved and added to a combined pool. A result only counts if it holds on periods you have not looked at before, so run several different "Ending" dates. Downloading 4 months takes a while.</div>';
+    if(UC.err)h+='<p class="msg" style="color:var(--warn);margin:8px 0 0">'+UC.err+'</p>';
+  }
+  h+='</div>';
+  if(!R)return h+(UC.busy?'':'<p class="foot">No result yet. Press Run backtest.</p>');
+  var L=R.trades;
+  h+='<div class="card"><div class="row"><h2>Settings</h2><span class="lbl">no re-run needed</span></div>'+
+    ucRow("Trade")+ucBtn("Reversal","m:rev",f.mode==="rev")+ucBtn("Continuation","m:con",f.mode==="con")+'</div>'+
+    ucRow("Side")+ucBtn("Shorts","d:-1",f.dir===-1)+ucBtn("Longs","d:1",f.dir===1)+ucBtn("Both","d:0",f.dir===0)+'</div>'+
+    ucRow("Candles")+ucBtn("15m","t:15m",f.tf==="15m")+ucBtn("5m","t:5m",f.tf==="5m")+'</div>'+
+    ucRow("Levels")+Object.keys(UC_GN).map(function(k){return ucBtn({D:"Prev. day",W:"Prev. week",A:"Asia range",S:"12h swing"}[k],"l:"+k,f.lv[k]);}).join("")+'</div>'+
+    ucRow("Filters")+ucBtn("EMA 50 1H+4H","f:ema",f.ema)+ucBtn("Prem./discount","f:pd",f.pd)+ucBtn("21-07 UTC","f:ses",f.ses)+ucBtn("No weekends","f:wk",f.wk)+'</div>'+
+    '<div class="sub" style="margin-top:8px;font-size:11.5px">'+ucCfgTxt(f)+'. Premium/discount: a short only counts above, a long only below, the midpoint of the previous day plus today so far.</div></div>';
+  var Ls=ucSel(L,f),Lf=ucFil(Ls,f);
+  h+=ucHero(Lf,"This setup",R.days+" days · "+stamp(R.from)+" to "+stamp(R.to)+" · "+R.src);
+  h+='<div class="card"><div class="sub" style="font-size:11.5px">The scan found '+(R.ev.M15||0)+' sweeps on the 15m and '+(R.ev.M5||0)+' on the 5m (all levels). '+(R.skW?R.skW+' setups were skipped because the stop would have been wider than '+(R.m.cap).toFixed(1)+'%. ':'')+'A candle that touched both the stop and the target is counted as a stop.</div></div>';
+  /* every combination */
+  function combo(F,none){
+    var rows="";
+    [["rev",-1,"Reversal, shorts"],["rev",1,"Reversal, longs"],["con",-1,"Continuation, shorts"],["con",1,"Continuation, longs"]].forEach(function(c){
+      var A=ucSel(L,f,{mode:c[0],dir:c[1]});A=none?ucFil(A,f,"none"):ucFil(A,f);rows+=btRow(c[2],btStat(A),(f.mode===c[0]&&f.dir===c[1]));
+    });
+    return rows;
+  }
+  h+=btTable("Reversal or continuation? (your levels, your candle size, your filters)",combo(0,0),0).replace(/<\/table><\/div>$/,'</table><div class="sub" style="font-size:11px;margin-top:6px">Bold = the setup selected above. If the sweep idea were real, reversal would win clearly in one side and continuation would lose. If both are near zero or both lose, the idea is not adding anything.</div></div>');
+  h+=btTable("Same, with every extra filter switched off",combo(0,1),0);
+  /* what each filter does */
+  var fr=btRow("No extra filters",btStat(ucFil(Ls,f,"none")))+
+    btRow("Only: with the 1H and 4H EMA 50",btStat(ucFil(Ls,f,"only","ema")))+btRow("Only: premium / discount",btStat(ucFil(Ls,f,"only","pd")))+
+    btRow("Only: 21:00-07:00 UTC",btStat(ucFil(Ls,f,"only","ses")))+btRow("Only: no weekends",btStat(ucFil(Ls,f,"only","wk")))+
+    btRow("All four together",btStat(ucFil(Ls,{ema:1,pd:1,ses:1,wk:1,lv:f.lv},"all")))+btRow("Your selected filters",btStat(Lf),true);
+  h+=btTable("What does each filter add? (selected setup)",fr,0).replace(/<\/table><\/div>$/,'</table><div class="sub" style="font-size:11px;margin-top:6px">Every extra filter removes trades, so a filter that "improves" the average with only a handful of trades left is usually luck. Trust a filter only if it helps on several separate periods.</div></div>');
+  /* by level and by session */
+  var g=btBy(Lf,function(t){return t.gr;}),rows="";
+  Object.keys(UC_GN).forEach(function(k){if(f.lv[k])rows+=btRow(UC_GN[k],btStat(g[k]||[]));});
+  h+=btTable("Which level? (selected setup)",rows,0);
+  var Lse=ucFil(Ls,f,"except","ses"),g2=btBy(Lse,function(t){return t.ses;});
+  h+=btTable("Which session? (your other filters applied)",btRow("21:00-07:00 UTC (Asia and late)",btStat(g2[0]||[]))+btRow("07:00-13:00 UTC (London)",btStat(g2[1]||[]))+btRow("13:00-21:00 UTC (New York)",btStat(g2[2]||[])),0);
+  h+=btEdge(Lf,"Does it beat a coin flip? (selected setup)");
+  h+=btAccount(Lf,"With a real "+swD(SW.cap)+" account, these trades one at a time");
+  /* pooled */
+  var PL=ucPoolList();
+  if(UC.runs.length>1&&PL.length>L.length){
+    var PS=ucFil(ucSel(PL,f),f),S1=btStat(PS);
+    h+='<div class="card hero" style="--c:'+btCol(S1)+'"><div class="row"><h2>All saved runs combined</h2><span class="lbl">'+UC.runs.length+' runs · '+PS.length+' trades</span></div>'+
+      (S1.n?'<div class="quad">'+cell("Average",btFmtR(S1.avg),"±"+(1.96*S1.se).toFixed(2)+"R",btCol(S1))+cell("Before costs",btFmtR(S1.avgG),"costs "+btFmtR(-S1.avgC))+cell("Hit the target",Math.round(100*S1.t2/S1.n)+"%","")+cell("Total",btFmtU(S1.sumU),"",btCol(S1))+'</div><p class="msg" style="margin:8px 0 0;font-size:12.5px">'+ucVerdict(S1)+'</p>':'<div class="sub">No trades match these settings in the combined runs.</div>')+
+      '<div class="sub" style="font-size:11.5px;margin-top:6px">Overlapping periods are counted once. This is the number to watch: it only means something if the runs cover different weeks.</div></div>';
+    h+=btTable("Combined runs, every combination",(function(){var r="";[["rev",-1,"Reversal, shorts"],["rev",1,"Reversal, longs"],["con",-1,"Continuation, shorts"],["con",1,"Continuation, longs"]].forEach(function(c){r+=btRow(c[2],btStat(ucFil(ucSel(PL,f,{mode:c[0],dir:c[1]}),f)));});return r;})(),0);
+  }
+  var last=Lf.slice().sort(function(a,b){return b.tx-a.tx;}).slice(0,10);
+  if(last.length)h+='<div class="card"><h2>Last '+last.length+' closed trades</h2><table class="bt"><thead><tr><th>Closed</th><th>Level</th><th>Trade</th><th>Result</th><th>R</th><th>$</th></tr></thead><tbody>'+
+    last.map(function(t){var lab={SL:"Stopped",TP2:"Target",TO:"Timeout",OPEN:"Open"}[t.res]||t.res;return'<tr><td>'+stamp(t.tx).replace(",","")+'</td><td>'+({D:"day",W:"week",A:"Asia",S:"swing"}[t.gr])+(t.ls==="H"?" high":" low")+'</td><td style="color:'+(t.side>0?"var(--up)":"var(--dn)")+'">'+(t.side>0?"Long":"Short")+'</td><td>'+lab+'</td><td>'+btFmtR(t.r)+'</td><td>'+btFmtU(t.u,1)+'</td></tr>';}).join("")+'</tbody></table></div>';
+  h+='<p class="foot"><b>How it is simulated.</b> Levels: previous UTC day and week, the last finished Asia range (00:00-07:00 UTC) and the highest high / lowest low of the previous 12 hours, each swept once. Swing points are 5-candle fractals, known two candles after they form. Entries are market orders at the close of the confirming candle with 0.01% slippage; fees '+(FEE.mk*100).toFixed(2)+'% maker (target) and '+(FEE.tk*100).toFixed(2)+'% taker (entry and stop), my assumption for BloFin. Funding fees are not included. Trades are followed on 5m candles for up to 24 hours (5m signals) or 48 hours (15m signals). Not financial advice; a backtest is not a promise.</p>';
+  return h;
+}
+
 /* ===== Setups: every timeframe on one screen ===== */
 var OPS=[{tf:"5m",key:"M5",mode:"M5"},{tf:"15m",key:"M15",mode:"M15"}];
 var OPS2=[{tf:"1H",key:"T1",mode:"TREND"},{tf:"4H",key:"T4",mode:"TREND"}];
@@ -2435,7 +2728,7 @@ function analysisTab(){
   var d=dec(S.sym),ZCc={},V=zVerdict("M15");
   if(V.kind==="paused"||V.kind==="need")return'<div class="card hero" style="--c:var(--dim)"><h2>Analysis</h2><div class="sigv" style="color:var(--dim)">'+V.title+'</div><p class="msg" style="margin:4px 0 0">'+V.msg+'</p></div>';
   var h='<div class="card"><div class="row"><h2>Technical analysis · 5m 15m 1H 4H</h2><span class="lbl">'+(S.source==="live"?'<span style="color:var(--up)">● live</span>':'')+'</span></div>'+
-    '<div class="sub" style="margin:4px 0 0;font-size:12px">Each chart shows the last candles, the EMA 50, the daily pivots, the fair value gaps (FVG) and order blocks (OB) that are still open, the volume profile on the right and the liquidity levels. Nothing here is a trade signal: no entries, stops or targets.</div></div>';
+    '<div class="sub" style="margin:4px 0 0;font-size:12px">Each chart shows the last candles, the EMA 50, the daily pivots, the fair value gaps (FVG) and order blocks (OB) that are still open, the volume profile on the right. Nothing here is a trade signal: no entries, stops or targets.</div></div>';
   AN_TFS.forEach(function(o){
     var Z,C=ZCFG[o.key],card;
     try{Z=ZCc[o.mode]||(ZCc[o.mode]=zLive(o.mode));}catch(e){Z=null;}
@@ -3371,7 +3664,7 @@ function revCard(ag){
 function footer(){
   var src=S.source==="live"?(S.feed==="alt"?"Live candles from Bitstamp "+S.sym+"/USDT, refreshed every 30 seconds. BloFin could not be reached from this connection"+(S.altWhy?" ("+S.altWhy+")":"")+", so prices can differ slightly from BloFin and the weekly candle is built from daily candles. The order book, tick-by-tick price, long EMA history need BloFin and are unavailable until it connects. The widget re-checks BloFin every 5 minutes.":"Live BloFin candles, refreshed every minute."):S.source==="snapshot"?"BloFin BTC-USDT candle snapshot from "+stamp(S.asOf)+(S.err?". Live connection unavailable ("+S.err+").":". Open the web version for live data."):"";
   if(S.source==="live"&&S.stale.length)src+=" Skipped due to stale BloFin data: "+S.stale.join(", ")+".";
-  return'<p class="foot" style="margin:14px 0 0">'+src+' Indicators: EMA 5/9 (1m, 5m, 1D, 1W), EMA 9/21/50/200, RSI 14, MACD 12-26-9, VOL, KDJ 9-3-3, ROC 12, Williams %R 14, CCI 20, MFI 14, OBV, StochRSI 14, Bollinger 20-2, ATR 14. Automated technical analysis; not financial advice.</p><p class="foot" style="margin:6px 0 0">Version 2026-12-30c · Scalp strategy on the 5m and 15m, rebuilt from three 28-day backtests: $100 at 10x, take profit 2% (adjustable), shorts only (longs can be allowed, then they need a rising daily trend), price below the 4H and 1H EMA 50, Asia and late hours (21:00 to 07:00 UTC), no weekends, stop between 1.5% and 2%, strategy checklist on every card, backtest with strategy-only results and a one-position-at-a-time account that uses your filters and a two-stops-a-day lock; 1H and 4H charts and swing operations in their own tab; new Analysis tab with the 5m, 15m, 1H and 4H charts and no trade signals · rule-based, not proven profitable, not financial advice.; Matrix and Indicators tabs removed</p>';
+  return'<p class="foot" style="margin:14px 0 0">'+src+' Indicators: EMA 5/9 (1m, 5m, 1D, 1W), EMA 9/21/50/200, RSI 14, MACD 12-26-9, VOL, KDJ 9-3-3, ROC 12, Williams %R 14, CCI 20, MFI 14, OBV, StochRSI 14, Bollinger 20-2, ATR 14. Automated technical analysis; not financial advice.</p><p class="foot" style="margin:6px 0 0">Version 2026-12-30d · Scalp strategy on the 5m and 15m, rebuilt from three 28-day backtests: $100 at 10x, take profit 2% (adjustable), shorts only (longs can be allowed, then they need a rising daily trend), price below the 4H and 1H EMA 50, Asia and late hours (21:00 to 07:00 UTC), no weekends, stop between 1.5% and 2%, strategy checklist on every card, backtest with strategy-only results and a one-position-at-a-time account that uses your filters and a two-stops-a-day lock; 1H and 4H charts and swing operations in their own tab; new Analysis tab with the 5m, 15m, 1H and 4H charts and no trade signals · rule-based, not proven profitable, not financial advice.; Matrix and Indicators tabs removed; new Under construction tab: a backtest-only test of liquidity sweeps plus change of character (reversal versus continuation, with filters and pooled runs), no signals or alerts; the tab bar scrolls sideways on narrow screens</p>';
 }
 
 function render(){
@@ -3383,10 +3676,12 @@ function render(){
   else if(S.tab==="setups")body=setups();
   else if(S.tab==="swing")body=swings();
   else if(S.tab==="bt")body=btTab();
+  else if(S.tab==="uc")body=ucTab();
   else if(S.tab==="struct")body=structTab();
   else if(S.tab==="fib")body=fibTab();
   else body=emaTab();
   root.innerHTML=head(ag)+tabsHTML()+'<div class="panel">'+body+'</div>'+footer();
+  try{var tb=root.querySelector(".tabs"),on=root.querySelector(".tab.on");if(tb&&on&&tb.scrollWidth>tb.clientWidth)tb.scrollLeft=on.offsetLeft-(tb.clientWidth-on.offsetWidth)/2;}catch(e){}
   try{scanAlerts();}catch(e){}
 }
 
@@ -3424,12 +3719,13 @@ function scanAlerts(){
   if(fired&&ALERT.on){toast(fired.msg,fired.col,fired.mode);beep(2);try{if(navigator.vibrate)navigator.vibrate([200,100,200]);}catch(e){}}
 }
 root.addEventListener("click",function(e){
-  var t=e.target.closest("[data-sym],[data-mode],[data-tab],[data-itf],[data-ftf],[data-stf],[data-xtf],[data-pos],[data-plan],[data-alert],[data-bt],[data-filt],[data-sw]");if(!t)return;
+  var t=e.target.closest("[data-sym],[data-mode],[data-tab],[data-itf],[data-ftf],[data-stf],[data-xtf],[data-pos],[data-plan],[data-alert],[data-bt],[data-uc],[data-filt],[data-sw]");if(!t)return;
   try{var ae=document.activeElement;if(ae&&ae.tagName==="INPUT")ae.blur();}catch(_){}
   if(t.dataset.sw){var wk=t.dataset.sw,ol=SW_OPT[wk],ix=ol.indexOf(SW[wk]);SW[wk]=ol[(ix+1)%ol.length];LS.set(wk==="tp"?"mtf.swtp3":"mtf.sw"+wk,String(SW[wk]));render();return;}
   if(t.dataset.filt==="dr"){FILT.dr=FILT.dr===0?-1:FILT.dr===-1?1:0;LS.set("mtf.fdr",String(FILT.dr));render();return;}
   if(t.dataset.filt){var fk=t.dataset.filt;FILT[fk]=!FILT[fk];LS.set(fk==="wk"?"mtf.fwk2":"mtf.f"+fk,FILT[fk]?"1":"0");render();return;}
   if(t.dataset.bt){btClick(t.dataset.bt);return;}
+  if(t.dataset.uc){ucClick(t.dataset.uc);return;}
   if(t.dataset.alert){ALERT.on=!ALERT.on;LS.set("mtf.alert",ALERT.on?"1":"0");if(ALERT.on){unlockAudio();beep(1);}render();return;}
   if(t.dataset.pos){if(t.dataset.pos==="open")posOpen(t.dataset.plan);else posClose();render();return;}
   if(t.dataset.plan!==undefined){S.selPlan=t.dataset.plan||null;if(t.dataset.tab)S.tab=t.dataset.tab;render();return;}
@@ -3458,7 +3754,7 @@ setInterval(function(){
   busy=true;loadLive(S.sym).then(function(){busy=false;if(S.feed==="blofin"&&!S.sec)onLive(S.sym,null);else render();}).catch(function(){busy=false;});
 },10000);
 
-window.__MTF={getBT:function(){return BT;},btLoad:btLoad,btRun:btRun,btWindow:btWindow,btSave:btSave,btRestore:btRestore,getS:function(){return S;},paScan:paScan,paLive:paLive,PAERR:function(){return PAERR;},planChecks:planChecks,planMsg:planMsg,trigState:trigState,legCalc:legCalc,sweepScan:sweepScan,flushScan:flushScan,liqPools:liqPools,barOpenT:barOpenT,BARMS:BARMS,zBuild:zBuild,fvgScan:fvgScan,obScan:obScan,vpCalc:vpCalc,atrClosed:atrClosed,ZCFG:ZCFG,ZC:ZC,structCalc:structCalc,stPlan:stPlan,stAll:stAll,stHtfVerdict:stHtfVerdict,trmCard:trmCard,TRM0:TRM0,loadTrm:loadTrm,emaStudy:emaStudy,emaEvents:emaEvents,emaSeries:emaSeries,emaAgg:emaAgg,loadEma:loadEma,EMA_TFS:EMA_TFS,zigzag:zigzag,fibAnalyze:fibAnalyze,fibConfluence:fibConfluence,revCount:revCount,adxCalc:adxCalc,squeezeInfo:squeezeInfo,buildCtx:buildCtx,kdj:kdjArr,roc:rocArr,wr:wrArr,cci:cciArr,mfi:mfiArr,obv:obvArr,stoch:stochRsiArr,sma:smaArr,S:S,analyze:analyze,aggregate:aggregate,buildSetup:buildSetup,parseSnap:parseSnap,emaArr:emaArr,rsiArr:rsiArr,macdCalc:macdCalc,atrArr:atrArr,bbLast:bbLast,zLive:zLive,zVerdict:zVerdict,planLive:planLive,pickPlan:pickPlan,sigCard:sigCard,setups:setups,modesCard:modesCard,posCard:posCard,PLT:PLT,posAdvance:posAdvance,trailStop:trailStop,POS:POS,TLOG:TLOG,posOpen:posOpen,posClose:posClose};
+window.__MTF={getUC:function(){return UC;},ucRun:ucRun,ucLoad:ucLoad,getBT:function(){return BT;},btLoad:btLoad,btRun:btRun,btWindow:btWindow,btSave:btSave,btRestore:btRestore,getS:function(){return S;},paScan:paScan,paLive:paLive,PAERR:function(){return PAERR;},planChecks:planChecks,planMsg:planMsg,trigState:trigState,legCalc:legCalc,sweepScan:sweepScan,flushScan:flushScan,liqPools:liqPools,barOpenT:barOpenT,BARMS:BARMS,zBuild:zBuild,fvgScan:fvgScan,obScan:obScan,vpCalc:vpCalc,atrClosed:atrClosed,ZCFG:ZCFG,ZC:ZC,structCalc:structCalc,stPlan:stPlan,stAll:stAll,stHtfVerdict:stHtfVerdict,trmCard:trmCard,TRM0:TRM0,loadTrm:loadTrm,emaStudy:emaStudy,emaEvents:emaEvents,emaSeries:emaSeries,emaAgg:emaAgg,loadEma:loadEma,EMA_TFS:EMA_TFS,zigzag:zigzag,fibAnalyze:fibAnalyze,fibConfluence:fibConfluence,revCount:revCount,adxCalc:adxCalc,squeezeInfo:squeezeInfo,buildCtx:buildCtx,kdj:kdjArr,roc:rocArr,wr:wrArr,cci:cciArr,mfi:mfiArr,obv:obvArr,stoch:stochRsiArr,sma:smaArr,S:S,analyze:analyze,aggregate:aggregate,buildSetup:buildSetup,parseSnap:parseSnap,emaArr:emaArr,rsiArr:rsiArr,macdCalc:macdCalc,atrArr:atrArr,bbLast:bbLast,zLive:zLive,zVerdict:zVerdict,planLive:planLive,pickPlan:pickPlan,sigCard:sigCard,setups:setups,modesCard:modesCard,posCard:posCard,PLT:PLT,posAdvance:posAdvance,trailStop:trailStop,POS:POS,TLOG:TLOG,posOpen:posOpen,posClose:posClose};
 start("BTC");
 })();
 </script>
