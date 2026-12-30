@@ -651,7 +651,7 @@ function head(ag){
     '<div class="hrow"><div><div class="price">'+usd(S.price,d)+'</div><div class="pair">'+S.sym+'/USDT · BloFin</div></div></div></div>';
 }
 function tabsHTML(){
-  var T=[["resumen","Summary"],["analysis","Analysis"],["matrix","Matrix"],["ind","Indic."],["setups","Setups"],["swing","1H·4H"],["bt","Backtest"],["struct","Struct."],["fib","Fib"],["ema","EMAs"]];
+  var T=[["resumen","Summary"],["analysis","Analysis"],["setups","Setups"],["swing","1H·4H"],["bt","Backtest"],["struct","Struct."],["fib","Fib"],["ema","EMAs"]];
   return'<div class="tabs">'+T.map(function(t){return'<button class="tab'+(S.tab===t[0]?" on":"")+'" data-tab="'+t[0]+'">'+t[1]+'</button>';}).join("")+'</div>';
 }
 
@@ -3371,7 +3371,7 @@ function revCard(ag){
 function footer(){
   var src=S.source==="live"?(S.feed==="alt"?"Live candles from Bitstamp "+S.sym+"/USDT, refreshed every 30 seconds. BloFin could not be reached from this connection"+(S.altWhy?" ("+S.altWhy+")":"")+", so prices can differ slightly from BloFin and the weekly candle is built from daily candles. The order book, tick-by-tick price, long EMA history need BloFin and are unavailable until it connects. The widget re-checks BloFin every 5 minutes.":"Live BloFin candles, refreshed every minute."):S.source==="snapshot"?"BloFin BTC-USDT candle snapshot from "+stamp(S.asOf)+(S.err?". Live connection unavailable ("+S.err+").":". Open the web version for live data."):"";
   if(S.source==="live"&&S.stale.length)src+=" Skipped due to stale BloFin data: "+S.stale.join(", ")+".";
-  return'<p class="foot" style="margin:14px 0 0">'+src+' Indicators: EMA 5/9 (1m, 5m, 1D, 1W), EMA 9/21/50/200, RSI 14, MACD 12-26-9, VOL, KDJ 9-3-3, ROC 12, Williams %R 14, CCI 20, MFI 14, OBV, StochRSI 14, Bollinger 20-2, ATR 14. Automated technical analysis; not financial advice.</p><p class="foot" style="margin:6px 0 0">Version 2026-12-30b · Scalp strategy on the 5m and 15m, rebuilt from three 28-day backtests: $100 at 10x, take profit 2% (adjustable), shorts only (longs can be allowed, then they need a rising daily trend), price below the 4H and 1H EMA 50, Asia and late hours (21:00 to 07:00 UTC), no weekends, stop between 1.5% and 2%, strategy checklist on every card, backtest with strategy-only results and a one-position-at-a-time account that uses your filters and a two-stops-a-day lock; 1H and 4H charts and swing operations in their own tab; new Analysis tab with the 5m, 15m, 1H and 4H charts and no trade signals · rule-based, not proven profitable, not financial advice.</p>';
+  return'<p class="foot" style="margin:14px 0 0">'+src+' Indicators: EMA 5/9 (1m, 5m, 1D, 1W), EMA 9/21/50/200, RSI 14, MACD 12-26-9, VOL, KDJ 9-3-3, ROC 12, Williams %R 14, CCI 20, MFI 14, OBV, StochRSI 14, Bollinger 20-2, ATR 14. Automated technical analysis; not financial advice.</p><p class="foot" style="margin:6px 0 0">Version 2026-12-30c · Scalp strategy on the 5m and 15m, rebuilt from three 28-day backtests: $100 at 10x, take profit 2% (adjustable), shorts only (longs can be allowed, then they need a rising daily trend), price below the 4H and 1H EMA 50, Asia and late hours (21:00 to 07:00 UTC), no weekends, stop between 1.5% and 2%, strategy checklist on every card, backtest with strategy-only results and a one-position-at-a-time account that uses your filters and a two-stops-a-day lock; 1H and 4H charts and swing operations in their own tab; new Analysis tab with the 5m, 15m, 1H and 4H charts and no trade signals · rule-based, not proven profitable, not financial advice.; Matrix and Indicators tabs removed</p>';
 }
 
 function render(){
@@ -3380,8 +3380,6 @@ function render(){
   if(!hasA)body=noData();
   else if(S.tab==="resumen")body=resumen(ag,st);
   else if(S.tab==="analysis")body=analysisTab();
-  else if(S.tab==="matrix")body=matrix();
-  else if(S.tab==="ind")body=indTab();
   else if(S.tab==="setups")body=setups();
   else if(S.tab==="swing")body=swings();
   else if(S.tab==="bt")body=btTab();
