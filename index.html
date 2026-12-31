@@ -652,7 +652,7 @@ function head(ag){
     '<div class="hrow"><div><div class="price">'+usd(S.price,d)+'</div><div class="pair">'+S.sym+'/USDT · BloFin</div></div></div></div>';
 }
 function tabsHTML(){
-  var T=[["resumen","Summary"],["analysis","Analysis"],["setups","Setups"],["swing","1H·4H"],["bt","Backtest"],["uc","Under construction"],["struct","Struct."],["fib","Fib"],["ema","EMAs"]];
+  var T=[["resumen","Summary"],["analysis","Analysis"],["setups","Setups"],["bt","Backtest"],["uc","Under construction"],["struct","Struct."],["fib","Fib"],["ema","EMAs"]];
   return'<div class="tabs">'+T.map(function(t){return'<button class="tab'+(S.tab===t[0]?" on":"")+'" data-tab="'+t[0]+'">'+t[1]+'</button>';}).join("")+'</div>';
 }
 
@@ -1557,8 +1557,10 @@ function modesCard(){
   return'<div class="card"><div class="lbl" style="margin-bottom:2px">Setups by timeframe</div>'+rows+'</div>';
 }
 /* ----- zone map in the traded timeframe, drawn like a position tool: red = risk, green = profit ----- */
+/* the 4H swing is always drawn on 4H candles, so the 4H chart never looks like the 1H chart */
+function chart4H(C){if(!C||C.key!=="T4"||C.chart==="4H")return C;var o={},k;for(k in C)o[k]=C[k];o.chart="4H";return o;}
 function zMapSVG(Z,selId,cfgOv){
-  var R=Z.R,selX=null;Z.items.forEach(function(x){if(x.p.id===selId)selX=x;});var C=selX?(selX.p.cfg||R.cfg):(cfgOv||R.cfg),tf=C.chart,d=S.data[tf],n=d.c.length,N=Math.min(n,60),i0=n-N,B=BARMS[tf],i,sel=null,vp=R.vp,fm=S.forming[tf];
+  var R=Z.R,selX=null;Z.items.forEach(function(x){if(x.p.id===selId)selX=x;});var C=chart4H(selX?(selX.p.cfg||R.cfg):(cfgOv||R.cfg)),tf=C.chart,d=S.data[tf],n=d.c.length,N=Math.min(n,60),i0=n-N,B=BARMS[tf],i,sel=null,vp=R.vp,fm=S.forming[tf];
   var W=360,H=340,pl=4,pr=64,vw=22,pj=56,pt=10,pb=10,xp=W-pr-vw,x1=xp-pj,t0=barOpenT(tf,i0,n),cnt=N+(fm?1:0);
   Z.items.forEach(function(x){if(x.p.id===selId)sel=x;});
   var lo=Infinity,hi=-Infinity;
@@ -1590,6 +1592,11 @@ function zMapSVG(Z,selId,cfgOv){
       s+='<line x1="'+xq.toFixed(1)+'" x2="'+x1+'" y1="'+y(q.p).toFixed(1)+'" y2="'+y(q.p).toFixed(1)+'" stroke="var(--warn)" stroke-width="'+(q.eq?1.1:.7)+'" stroke-dasharray="1.5 2.5" opacity=".85"/><text class="t" x="'+(x1-2)+'" y="'+(y(q.p)-2).toFixed(1)+'" text-anchor="end" style="fill:var(--warn);font-size:7px">$ '+lab+' '+q.tf+'</text>';});
     [sel.p.sw,sel.p.fl].forEach(function(q){if(!q)return;var k=(q.t-t0)/B+i0;if(k<i0||k>n)return;
       s+='<circle cx="'+x(k).toFixed(1)+'" cy="'+y(q.ext).toFixed(1)+'" r="4.5" fill="none" stroke="var(--warn)" stroke-width="1.4"/><text class="t tb" x="'+x(k).toFixed(1)+'" y="'+(y(q.ext)+(sel.p.side>0?13:-7)).toFixed(1)+'" text-anchor="middle" style="fill:var(--warn);font-size:7.5px">'+(q.kind==="flush"?"FLUSH":"SWEEP")+'</text>';});
+  }
+  if(!lgS){
+    (R.pools||[]).filter(function(q){return q.p>=lo&&q.p<=hi;}).sort(function(a,b){return Math.abs(a.p-S.price)-Math.abs(b.p-S.price);}).slice(0,4).forEach(function(q){
+      var isH=q.t==="H",lab=(q.eq?"EQ":"")+(isH?"H":"L"),xq=Math.max(pl,x(Math.max(i0,(q.tt-t0)/B+i0)));
+      s+='<line x1="'+xq.toFixed(1)+'" x2="'+x1+'" y1="'+y(q.p).toFixed(1)+'" y2="'+y(q.p).toFixed(1)+'" stroke="var(--warn)" stroke-width="'+(q.eq?1.1:.7)+'" stroke-dasharray="1.5 2.5" opacity=".85"/><text class="t" x="'+(x1-2)+'" y="'+(y(q.p)-2).toFixed(1)+'" text-anchor="end" style="fill:var(--warn);font-size:7px">$ '+lab+' '+q.tf+'</text>';});
   }
   var zs=R.raw.filter(function(z){return z.top>=lo&&z.bottom<=hi;}),pin={};
   if(sel){sel.p.members.forEach(function(z){pin[z.kind+z.tf+z.t]=1;});zs=zs.filter(function(z){return pin[z.kind+z.tf+z.t]||z.side===sel.p.side;});}
@@ -1722,6 +1729,10 @@ function swNum(k,def,lo,hi){var v=parseFloat(LS.get(k,""));return isFinite(v)&&v
 (function(){if(LS.get("mtf.strat","")==="29i")return;
   [["mtf.swcap","100"],["mtf.swlev","10"],["mtf.swtp3","2"],["mtf.fst","1"],["mtf.fms","1"],["mtf.fwk2","1"],["mtf.fdr","0"],["mtf.frg","0"],["mtf.fhr","0"],["mtf.fe4","0"],["mtf.fpv","0"],["mtf.flv","0"]].forEach(function(a){LS.set(a[0],a[1]);});
   LS.set("mtf.strat","29i");})();
+/* 2026-12-30g: the scalp strategy was dropped, so the Setups tab shows long AND short operations again (strategy rules off, longs allowed, no direction filter). Each filter button still works. */
+(function(){if(LS.get("mtf.strat2","")==="30g")return;
+  [["mtf.fst","0"],["mtf.flg","1"],["mtf.fdr","0"]].forEach(function(a){LS.set(a[0],a[1]);});
+  LS.set("mtf.strat2","30g");})();
 var SW={cap:swNum("mtf.swcap",100,10,1e6),lev:swNum("mtf.swlev",10,1,100),tp:swNum("mtf.swtp3",2,0.5,50)};
 var SW_OPT={cap:[50,100,200,300,500,1000],lev:[3,5,10,15,20],tp:[1,2,3,5,10,15,20]};
 var SWK={M5:1,M15:1,T1:1,T4:1};
@@ -1750,7 +1761,7 @@ function swPos(e,stop,tp,sd,mkt){
 }
 function swD(v,dp){var a=Math.abs(v);return(v<0?"−":"")+"$"+a.toLocaleString("en-US",{minimumFractionDigits:dp||0,maximumFractionDigits:dp||0});}
 function swSD(v,dp){return(v>=0?"+":"−")+"$"+Math.abs(v).toLocaleString("en-US",{minimumFractionDigits:dp||0,maximumFractionDigits:dp||0});}
-var FILT={st:LS.get("mtf.fst","1")==="1",lg:LS.get("mtf.flg","0")==="1",pv:LS.get("mtf.fpv","0")==="1",e4:LS.get("mtf.fe4","0")==="1",hr:LS.get("mtf.fhr","0")==="1",dr:(function(){var v=parseInt(LS.get("mtf.fdr","0"),10);return v===1||v===-1?v:0;})(),rg:LS.get("mtf.frg","0")==="1",ms:LS.get("mtf.fms","1")==="1",wk:LS.get("mtf.fwk2","1")==="1",lv:LS.get("mtf.flv","0")==="1"};
+var FILT={st:false,lg:true,pv:false,e4:false,hr:false,dr:0,rg:false,ms:false,wk:false,lv:false};   /* all filters removed (2026-12-30h): every operation the structure, price action and liquidity rules find is shown, long and short */
 function pivLevels(){
   var d=S.data&&S.data["1D"];if(!d||!d.c||d.c.length<3)return null;
   var k=d.c.length-1,H=d.h[k],L=d.l[k],C=d.c[k],P=(H+L+C)/3;
@@ -2476,13 +2487,13 @@ function ucSel(L,f,o){
 }
 function ucFil(L,f,m,a){
   function on(k){return m==="none"?false:m==="only"?a===k:m==="except"?(k!==a&&!!f[k]):!!f[k];}
-  return L.filter(function(t){return(!on("ema")||(t.w1&&t.w4))&&(!on("pd")||t.pd)&&(!on("ses")||t.ses===0)&&(!on("wk")||!t.we);});
+  return L.filter(function(t){return(!on("ema")||(t.w1&&t.w4))&&(!on("pd")||t.mo==="con"||t.pd)&&(!on("ses")||t.ses===0)&&(!on("wk")||!t.we);});
 }
 function ucBtn(lab,act,on){return'<button class="btn'+(on?" on":"")+'" style="min-height:34px;padding:4px 11px'+(on?";border-color:var(--acc);color:var(--acc)":"")+'" data-uc="'+act+'">'+lab+'</button>';}
 function ucRow(label){return'<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px"><span class="lbl" style="min-width:62px">'+label+'</span>';}
 function ucCfgTxt(f){
   var d=f.dir<0?"shorts":f.dir>0?"longs":"longs and shorts",lv=Object.keys(UC_GN).filter(function(k){return f.lv[k];}).map(function(k){return UC_GN[k].toLowerCase();}).join(", ")||"no levels";
-  var fl=[];if(f.ema)fl.push("with the 1H and 4H EMA 50");if(f.pd)fl.push("sell in premium / buy in discount");if(f.ses)fl.push("21:00-07:00 UTC only");if(f.wk)fl.push("no weekends");
+  var fl=[];if(f.ema)fl.push("with the 1H and 4H EMA 50");if(f.pd)fl.push(f.mode==="rev"?"sell in premium / buy in discount":"premium/discount skipped (it is a reversal rule)");if(f.ses)fl.push("21:00-07:00 UTC only");if(f.wk)fl.push("no weekends");
   return(f.mode==="rev"?"Reversal":"Continuation")+" "+d+" on the "+f.tf+", levels: "+lv+(fl.length?"; filters: "+fl.join(", "):"; no extra filters");
 }
 function ucVerdict(S0){
@@ -2522,9 +2533,10 @@ function ucTab(){
     ucRow("Candles")+ucBtn("15m","t:15m",f.tf==="15m")+ucBtn("5m","t:5m",f.tf==="5m")+'</div>'+
     ucRow("Levels")+Object.keys(UC_GN).map(function(k){return ucBtn({D:"Prev. day",W:"Prev. week",A:"Asia range",S:"12h swing"}[k],"l:"+k,f.lv[k]);}).join("")+'</div>'+
     ucRow("Filters")+ucBtn("EMA 50 1H+4H","f:ema",f.ema)+ucBtn("Prem./discount","f:pd",f.pd)+ucBtn("21-07 UTC","f:ses",f.ses)+ucBtn("No weekends","f:wk",f.wk)+'</div>'+
-    '<div class="sub" style="margin-top:8px;font-size:11.5px">'+ucCfgTxt(f)+'. Premium/discount: a short only counts above, a long only below, the midpoint of the previous day plus today so far.</div></div>';
+    '<div class="sub" style="margin-top:8px;font-size:11.5px">'+ucCfgTxt(f)+'. Premium/discount (reversal trades only): a short only counts above, a long only below, the midpoint of the previous day plus today so far.</div></div>';
   var Ls=ucSel(L,f),Lf=ucFil(Ls,f);
-  h+=ucHero(Lf,"This setup",R.days+" days · "+stamp(R.from)+" to "+stamp(R.to)+" · "+R.src);
+  if(Lf.length)h+=ucHero(Lf,"This setup",R.days+" days · "+stamp(R.from)+" to "+stamp(R.to)+" · "+R.src);
+  else h+='<div class="card"><div class="row"><h2>This setup</h2><span class="lbl">'+R.days+' days · '+stamp(R.from)+' to '+stamp(R.to)+' · '+R.src+'</span></div><div class="sub" style="font-size:12.5px;margin-top:4px">'+(Ls.length?'The levels and candle size give <b>'+Ls.length+'</b> trades before the extra filters, and your filters together leave <b>none</b>. Switch some filters off: the tables below show what each one leaves.':'No trade matches this side, candle size and levels in this period. Try more levels or a longer history.')+'</div></div>';
   h+='<div class="card"><div class="sub" style="font-size:11.5px">The scan found '+(R.ev.M15||0)+' sweeps on the 15m and '+(R.ev.M5||0)+' on the 5m (all levels). '+(R.skW?R.skW+' setups were skipped because the stop would have been wider than '+(R.m.cap).toFixed(1)+'%. ':'')+'A candle that touched both the stop and the target is counted as a stop.</div></div>';
   /* every combination */
   function combo(F,none){
@@ -2538,7 +2550,7 @@ function ucTab(){
   h+=btTable("Same, with every extra filter switched off",combo(0,1),0);
   /* what each filter does */
   var fr=btRow("No extra filters",btStat(ucFil(Ls,f,"none")))+
-    btRow("Only: with the 1H and 4H EMA 50",btStat(ucFil(Ls,f,"only","ema")))+btRow("Only: premium / discount",btStat(ucFil(Ls,f,"only","pd")))+
+    btRow("Only: with the 1H and 4H EMA 50",btStat(ucFil(Ls,f,"only","ema")))+btRow("Only: premium / discount"+(f.mode==="con"?" (reversal only)":""),btStat(ucFil(Ls,f,"only","pd")))+
     btRow("Only: 21:00-07:00 UTC",btStat(ucFil(Ls,f,"only","ses")))+btRow("Only: no weekends",btStat(ucFil(Ls,f,"only","wk")))+
     btRow("All four together",btStat(ucFil(Ls,{ema:1,pd:1,ses:1,wk:1,lv:f.lv},"all")))+btRow("Your selected filters",btStat(Lf),true);
   h+=btTable("What does each filter add? (selected setup)",fr,0).replace(/<\/table><\/div>$/,'</table><div class="sub" style="font-size:11px;margin-top:6px">Every extra filter removes trades, so a filter that "improves" the average with only a handful of trades left is usually luck. Trust a filter only if it helps on several separate periods.</div></div>');
@@ -2557,7 +2569,9 @@ function ucTab(){
     h+='<div class="card hero" style="--c:'+btCol(S1)+'"><div class="row"><h2>All saved runs combined</h2><span class="lbl">'+UC.runs.length+' runs · '+PS.length+' trades</span></div>'+
       (S1.n?'<div class="quad">'+cell("Average",btFmtR(S1.avg),"±"+(1.96*S1.se).toFixed(2)+"R",btCol(S1))+cell("Before costs",btFmtR(S1.avgG),"costs "+btFmtR(-S1.avgC))+cell("Hit the target",Math.round(100*S1.t2/S1.n)+"%","")+cell("Total",btFmtU(S1.sumU),"",btCol(S1))+'</div><p class="msg" style="margin:8px 0 0;font-size:12.5px">'+ucVerdict(S1)+'</p>':'<div class="sub">No trades match these settings in the combined runs.</div>')+
       '<div class="sub" style="font-size:11.5px;margin-top:6px">Overlapping periods are counted once. This is the number to watch: it only means something if the runs cover different weeks.</div></div>';
-    h+=btTable("Combined runs, every combination",(function(){var r="";[["rev",-1,"Reversal, shorts"],["rev",1,"Reversal, longs"],["con",-1,"Continuation, shorts"],["con",1,"Continuation, longs"]].forEach(function(c){r+=btRow(c[2],btStat(ucFil(ucSel(PL,f,{mode:c[0],dir:c[1]}),f)));});return r;})(),0);
+    function pcombo(none){var r="";[["rev",-1,"Reversal, shorts"],["rev",1,"Reversal, longs"],["con",-1,"Continuation, shorts"],["con",1,"Continuation, longs"]].forEach(function(c){var A=ucSel(PL,f,{mode:c[0],dir:c[1]});r+=btRow(c[2],btStat(none?ucFil(A,f,"none"):ucFil(A,f)));});return r;}
+    h+=btTable("Combined runs, every combination (your filters)",pcombo(0),0)+btTable("Combined runs, every combination (no extra filters)",pcombo(1),0);
+    h+='<div class="card"><h2>Saved runs</h2><table class="bt"><thead><tr><th>Period</th><th>Days</th><th>Trades (all setups)</th></tr></thead><tbody>'+UC.runs.map(function(q){return'<tr><td>'+stamp(q.from).replace(",","")+' to '+stamp(q.to).replace(",","")+'</td><td>'+q.days+'</td><td>'+q.n+'</td></tr>';}).join("")+'</tbody></table><div class="sub" style="font-size:11px;margin-top:4px">If two runs overlap, the shared days are counted once in the combined numbers.</div></div>';
   }
   var last=Lf.slice().sort(function(a,b){return b.tx-a.tx;}).slice(0,10);
   if(last.length)h+='<div class="card"><h2>Last '+last.length+' closed trades</h2><table class="bt"><thead><tr><th>Closed</th><th>Level</th><th>Trade</th><th>Result</th><th>R</th><th>$</th></tr></thead><tbody>'+
@@ -2657,7 +2671,7 @@ function opCard(D,Zc){
       '<div class="quad" style="margin-top:6px">'+cell("Position",swD(PS.N),swD(SW.cap)+" × "+SW.lev+"x · "+PS.q.toFixed(4)+" BTC")+cell("If stopped",swSD(-PS.loss,0),"−"+PS.lossPct.toFixed(0)+"% of margin","var(--dn)")+cell("If take profit",swSD(PS.gain,0),"+"+PS.gainPct.toFixed(0)+"% of margin","var(--up)")+cell("Needs win rate",(100*PS.loss/(PS.loss+PS.gain)).toFixed(0)+"%","to break even")+'</div>'+
       '<p class="msg" style="margin:8px 0 0;font-size:12px">'+planMsg(Z,x)+'</p>'+opTiming(D,x);
     var oth=D.sides[-D.lead];
-    h+='<div style="margin-top:8px">'+opBar(-D.lead,oth.pct,false)+'<div class="sub" style="margin:-2px 0 0;font-size:11.5px">'+(oth.plan?opStage(oth.plan)+": "+oth.plan.p.title:oth.txt)+'</div></div>';
+    h+='<div style="margin-top:8px">'+opBar(-D.lead,oth.pct,false)+'<div class="sub" style="margin:-2px 0 0;font-size:11.5px">'+(oth.plan?opStage(oth.plan)+": "+oth.plan.p.title+" · entry "+usd((oth.plan.L.st==="ENTER"&&oth.plan.L.mk)?oth.plan.L.mk.entry:oth.plan.p.entry,d)+" · stop "+usd(oth.plan.p.stop,d)+" · take profit "+usd(oth.plan.p.tp1,d):oth.txt)+'</div></div>';
   }else{
     h+='<div class="card"><div class="row"><span><b style="font-size:17px">'+o.tf+'</b></span><span class="lbl">'+(D.blk.length?'paused by filter':'no valid operation now')+'</span></div>'+
       (D.blk.length?'<div class="sub" style="margin:4px 0;padding:6px 8px;border-left:3px solid var(--warn);border-radius:3px;font-size:12px">'+D.blk.length+' operation'+(D.blk.length>1?"s are":" is")+' hidden by the '+D.blk[0].why+' filter ('+D.blk.map(function(b){return b.x.p.sideTxt.toLowerCase()+" "+b.x.L.st.toLowerCase();}).join(", ")+'). Turn the filter off at the top of this tab to see '+(D.blk.length>1?"them":"it")+'.</div>':'')+
@@ -2680,18 +2694,17 @@ function opsPage(list,kind){
     var ld=D.lead?D.sides[D.lead]:null,A=ld?ticketAction(ld.plan):null;
     return'<div class="srow" style="--c:'+(A?A.col:"var(--dim)")+'"><div class="row"><b>'+D.o.tf+'</b><span class="lbl" style="color:'+(A?A.col:"var(--dim)")+'">'+(A?A.t+" · "+ld.plan.p.grade:"no operation")+'</span></div>'+opBar(1,D.sides[1].pct,false)+opBar(-1,D.sides[-1].pct,false)+'</div>';
   }).join("");
-  html+='<div class="card"><div class="row"><h2>'+(scalp?"Scalp operations · 5m 15m":"1H and 4H charts · swing operations")+'</h2><span class="lbl">'+(S.source==="live"?'<span style="color:var(--up)">● live</span>':'')+' <button class="btn" style="min-height:26px;padding:2px 8px;font-size:11px;margin-left:6px" data-alert="1">'+(ALERT.on?'🔔 Alerts on':'🔕 Alerts off')+'</button></span></div>'+
+  html+='<div class="card"><div class="row"><h2>'+(kind==="all"?"Operations · 5m 15m 1H 4H":scalp?"Scalp operations · 5m 15m":"1H and 4H charts · swing operations")+'</h2><span class="lbl">'+(S.source==="live"?'<span style="color:var(--up)">● live</span>':'')+' <button class="btn" style="min-height:26px;padding:2px 8px;font-size:11px;margin-left:6px" data-alert="1">'+(ALERT.on?'🔔 Alerts on':'🔕 Alerts off')+'</button></span></div>'+
     '<div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 2px;align-items:center"><span class="lbl">Account</span>'+swBtn("cap","Margin "+swD(SW.cap))+swBtn("lev",SW.lev+"x")+swBtn("tp","Take profit ≥ "+SW.tp+"%")+'<span class="sub" style="font-size:11.5px">position '+swD(swNot())+' · stop at most '+swMaxStop().toFixed(1)+'% away</span></div>'+
     '<div class="sub" style="font-size:11px;margin:2px 0 6px">Tap a button to cycle its value. Every operation below is sized with these numbers, long or short, with one stop and one take profit at least '+SW.tp+'% from the entry (the whole position closes there). Liquidation at '+SW.lev+'x is about '+(100/SW.lev-0.5).toFixed(1)+'% from the entry, and a stop much wider than the target needs a very high win rate, so a stop wider than '+swMaxStop().toFixed(1)+'% is not offered. Funding fees are not included (roughly 0.01% of the position per 8 hours).</div>'+
-    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 2px"><span class="lbl" style="align-self:center">Filters</span>'+(scalp?filtChip("st","Strategy rules",FILT.st,"on","off")+filtChip("lg","Longs",FILT.lg,"allowed","paused"):"")+filtChip("ms","Stops under "+swMinStop().toFixed(1)+"%",FILT.ms,"skipped","allowed")+filtChip("dr","Direction",FILT.dr!==0,FILT.dr<0?"shorts only":"longs only","long and short")+filtChip("rg","Daily trend",FILT.rg,"only with it","any")+filtChip("hr","Hours",FILT.hr,"21–07 UTC only","all day")+filtChip("e4","4H EMA 50",FILT.e4,"only with it","any")+filtChip("pv","Daily pivot",FILT.pv,"only with it","any")+filtChip("wk","Weekends",FILT.wk,"paused","allowed")+filtChip("lv","Low volatility",FILT.lv,"skipped","allowed")+'</div><div class="sub" style="font-size:11px;margin:2px 0 4px">Hours: 21:00–07:00 UTC is 4 pm to 2 am New York time in winter. The stop filter scales with the target: stops under '+swMinStop().toFixed(1)+'% of price are skipped because round-trip fees (about 0.14% of the position) eat too much of a stopped trade. In every backtest so far the tight stops lost and the wider ones did better. Weekends lost money in every backtest so far, so that filter is on by default (tap it to allow them).</div>'+
-    '<div class="sub" style="margin:4px 0 6px">Each timeframe is analysed on its own, no need to pick one. The bar shows how ready an entry is: <b>0–30%</b> waiting for the trend change or structure break, <b>35–80%</b> setup formed and price moving to the entry, <b>85%</b> price at the entry waiting for the candle, <b>100%</b> entry valid now.</div>'+glance+'</div>';
-  if(scalp)html+=stratCard(ds);
+    '<div class="sub" style="margin:4px 0 6px">No filters: every long and short operation the rules find is shown for the 5m, 15m, 1H and 4H, each analysed on its own. They follow <b>market structure</b> (trend change CHoCH / break of structure BOS), <b>price action</b> (the confirming candle) and <b>liquidity pools</b> (untouched swing highs and lows and equal highs / lows, drawn as dotted <span style="color:var(--warn)">$</span> lines on the charts, used as targets and as places where price is likely to be pulled or to sweep). The bar shows how ready an entry is: <b>0–30%</b> waiting for the trend change or structure break, <b>35–80%</b> setup formed and price moving to the entry, <b>85%</b> price at the entry waiting for the candle, <b>100%</b> entry valid now.</div>'+glance+'</div>';
+  if(scalp&&FILT.st)html+=stratCard(ds);
   ds.forEach(function(D){if(D.err)html+='<div class="card"><b>'+D.o.tf+'</b> <span class="mut">'+D.err+'</span></div>';else html+=opCard(D);});
   html+='<p class="foot">The percentage is <b>readiness to enter</b>, not a win probability. Operations come from a trend change (CHoCH) or break of structure (BOS) on that timeframe confirmed by a strong candle, a liquidity sweep or volume (breakout entry while the break candle is fresh, otherwise a pullback limit at an FVG / order block / 55% retracement), and from impulse + retracement zones (FVG, order block, volume profile, liquidity). Entries that are taken, expired or invalid are hidden. The 5m, 15m, 1H and 4H confirm on the 1m, 5m, 15m and 15m. Entries whose stop is so tight that a stop-out would cost more than 0.35R in fees are not shown, and neither are entries whose stop is too wide for the leverage. Levels come from closed candles, so they do not move with every tick. Rule-based. The backtest has not shown a proven edge: a '+SW.tp+'% take profit '+(SW.tp>=5?'is a rare, large move, so expect few trades and many stop-outs':'is only a little larger than the round-trip fees (about 0.14% of the position), so fees take a visible slice of every win and the stop must be close to the target to keep the needed win rate realistic')+'. Not financial advice.</p>';
   return html;
 }
 
-function setups(){return opsPage(OPS,"scalp");}
+function setups(){return opsPage(OPS.concat(OPS2),"all");}
 function swings(){return opsPage(OPS2,"swing");}
 /* the strategy on one card: which direction is allowed now, and which rule passes or fails for a long and for a short */
 function stratCard(ds){
@@ -3665,7 +3678,7 @@ function revCard(ag){
 function footer(){
   var src=S.source==="live"?(S.feed==="alt"?"Live candles from Bitstamp "+S.sym+"/USDT, refreshed every 30 seconds. BloFin could not be reached from this connection"+(S.altWhy?" ("+S.altWhy+")":"")+", so prices can differ slightly from BloFin and the weekly candle is built from daily candles. The order book, tick-by-tick price, long EMA history need BloFin and are unavailable until it connects. The widget re-checks BloFin every 5 minutes.":"Live BloFin candles, refreshed every minute."):S.source==="snapshot"?"BloFin BTC-USDT candle snapshot from "+stamp(S.asOf)+(S.err?". Live connection unavailable ("+S.err+").":". Open the web version for live data."):"";
   if(S.source==="live"&&S.stale.length)src+=" Skipped due to stale BloFin data: "+S.stale.join(", ")+".";
-  return'<p class="foot" style="margin:14px 0 0">'+src+' Indicators: EMA 5/9 (1m, 5m, 1D, 1W), EMA 9/21/50/200, RSI 14, MACD 12-26-9, VOL, KDJ 9-3-3, ROC 12, Williams %R 14, CCI 20, MFI 14, OBV, StochRSI 14, Bollinger 20-2, ATR 14. Automated technical analysis; not financial advice.</p><p class="foot" style="margin:6px 0 0">Version 2026-12-30e · Scalp strategy on the 5m and 15m, rebuilt from three 28-day backtests: $100 at 10x, take profit 2% (adjustable), shorts only (longs can be allowed, then they need a rising daily trend), price below the 4H and 1H EMA 50, Asia and late hours (21:00 to 07:00 UTC), no weekends, stop between 1.5% and 2%, strategy checklist on every card, backtest with strategy-only results and a one-position-at-a-time account that uses your filters and a two-stops-a-day lock; 1H and 4H charts and swing operations in their own tab; new Analysis tab with the 5m, 15m, 1H and 4H charts and no trade signals · rule-based, not proven profitable, not financial advice.; Matrix and Indicators tabs removed; new Under construction tab: a backtest-only test of liquidity sweeps plus change of character (reversal versus continuation, with filters and pooled runs), no signals or alerts; the tab bar scrolls sideways on narrow screens; the 4H chart in the Analysis tab now draws 4H candles</p>';
+  return'<p class="foot" style="margin:14px 0 0">'+src+' Indicators: EMA 5/9 (1m, 5m, 1D, 1W), EMA 9/21/50/200, RSI 14, MACD 12-26-9, VOL, KDJ 9-3-3, ROC 12, Williams %R 14, CCI 20, MFI 14, OBV, StochRSI 14, Bollinger 20-2, ATR 14. Automated technical analysis; not financial advice.</p><p class="foot" style="margin:6px 0 0">Version 2026-12-30h · Scalp strategy on the 5m and 15m, rebuilt from three 28-day backtests: $100 at 10x, take profit 2% (adjustable), shorts only (longs can be allowed, then they need a rising daily trend), price below the 4H and 1H EMA 50, Asia and late hours (21:00 to 07:00 UTC), no weekends, stop between 1.5% and 2%, strategy checklist on every card, backtest with strategy-only results and a one-position-at-a-time account that uses your filters and a two-stops-a-day lock; 1H and 4H charts and swing operations in their own tab; new Analysis tab with the 5m, 15m, 1H and 4H charts and no trade signals · rule-based, not proven profitable, not financial advice.; Matrix and Indicators tabs removed; new Under construction tab: a backtest-only test of liquidity sweeps plus change of character (reversal versus continuation, with filters and pooled runs), no signals or alerts; the tab bar scrolls sideways on narrow screens; the 4H chart in the Analysis tab now draws 4H candles; Under construction: premium/discount is now a reversal-only filter, empty results are explained, and the combined runs show a saved-runs list and an unfiltered table; Setups tab shows long and short operations again (strategy rules off by default, longs allowed); all filters removed: the Setups tab now shows the long and short operations on the 5m, 15m, 1H and 4H together (the 1H·4H tab was merged into it), with liquidity pools drawn on every chart and the 4H chart on 4H candles</p>';
 }
 
 function render(){
